@@ -30,6 +30,7 @@ const PAGE_RESOURCE_MAP: Record<string, PageRequiredResource> = {
   "/sales/orders": "sales_orders",
   "/sales/invoices": "sales_invoices",
   "/inventory/items": "items",
+  "/inventory/item-categories": "item_categories",
   "/inventory/warehouses": "warehouses",
   "/inventory/stock": "stock_transactions",
   "/inventory/reservations": "inventory_reservations",

@@ -533,6 +533,9 @@ export type TranslationKeys = {
     postAndPrint: string;
     postPutawaySuccess: string;
     postPutawayError: string;
+    postExpirationInvalid: string;
+    postReceiptUnavailable: string;
+    postTimezoneInvalid: string;
     putawayLabelReference: string;
     printLabelsSuccess: string;
     printLabelsError: string;
@@ -575,6 +578,58 @@ export type TranslationKeys = {
     loading: string;
     loadError: string;
     retryLoadMore: string;
+  };
+  itemCategoriesPage: {
+    title: string;
+    description: string;
+    searchCategories: string;
+    category: string;
+    shelfLife: string;
+    lastUpdated: string;
+    notSet: string;
+    filterByExpiration: string;
+    filterAll: string;
+    filterSet: string;
+    filterNotSet: string;
+    filterWithCount: string;
+    durationDays: string;
+    durationMonths: string;
+    durationYears: string;
+    durationYearsAndMonths: string;
+    empty: string;
+    loadError: string;
+    retry: string;
+    viewForbidden: string;
+    editExpirationFor: string;
+    moreActionsFor: string;
+    expirationRule: string;
+    noAutomaticExpiration: string;
+    noAutomaticExpirationDescription: string;
+    yearsAndMonths: string;
+    yearsAndMonthsDescription: string;
+    days: string;
+    daysDescription: string;
+    months: string;
+    years: string;
+    durationRangeHint: string;
+    yearsInvalid: string;
+    monthsInvalid: string;
+    calendarTotalInvalid: string;
+    invalidDaysDuration: string;
+    previewExpiresOn: string;
+    previewNoExpiration: string;
+    previewUnavailable: string;
+    howRuleApplies: string;
+    ruleNewBatchesOnly: string;
+    ruleSupplierReceivingDate: string;
+    ruleMovesKeepSourceDate: string;
+    invalidSettings: string;
+    categoryUnavailable: string;
+    editForbidden: string;
+    signInRequired: string;
+    saveError: string;
+    saveSuccess: string;
+    saving: string;
   };
   warehouseSelect: {
     allWarehouses: string;
@@ -1867,6 +1922,7 @@ export type TranslationKeys = {
       timezone: string;
       timezonePlaceholder: string;
       timezoneDescription: string;
+      timezoneInvalid: string;
       receiptCustomizationTitle: string;
       receiptCustomizationDescription: string;
       receiptHeader: string;
@@ -4913,6 +4969,12 @@ export const translations: Record<Locale, TranslationKeys> = {
       postAndPrint: "Post & Print Labels",
       postPutawaySuccess: "Putaway posted successfully",
       postPutawayError: "Failed to post putaway",
+      postExpirationInvalid:
+        "The expiration date would fall after year 9999. Shorten the duration in Item Categories, then try again.",
+      postReceiptUnavailable:
+        "The goods receipt for this task is unavailable. Refresh the task list and contact your inventory administrator if the task is still listed.",
+      postTimezoneInvalid:
+        "The receiving warehouse’s business unit has an invalid timezone. Ask an administrator to correct it in Business Unit Settings, then try again.",
       putawayLabelReference: "PUTAWAY",
       printLabelsSuccess: "Box labels sent to printer",
       printLabelsError: "Putaway was posted, but labels failed to print",
@@ -4942,6 +5004,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       Dashboard: "Dashboard",
       Inventory: "Inventory",
       "Item Master": "Item Master",
+      "Item Categories": "Item Categories",
       "Stock In Transit": "Stock In Transit",
       "Create Item": "Create Item",
       "Edit Item": "Edit Item",
@@ -4991,6 +5054,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       dashboard: "Dashboard",
       inventory: "Inventory",
       items: "Item Master",
+      "item-categories": "Item Categories",
       "stock-in-transit": "Stock In Transit",
       warehouses: "Warehouses",
       stock: "Stock Transactions",
@@ -5044,6 +5108,64 @@ export const translations: Record<Locale, TranslationKeys> = {
       loading: "Loading categories...",
       loadError: "Unable to load categories. Try searching again.",
       retryLoadMore: "Retry Loading More",
+    },
+    itemCategoriesPage: {
+      title: "Item Categories",
+      description: "Set expiration durations for newly received batches by category.",
+      searchCategories: "Search categories",
+      category: "Category",
+      shelfLife: "Shelf Life",
+      lastUpdated: "Last Updated",
+      notSet: "Not Set",
+      filterByExpiration: "Filter by Expiration",
+      filterAll: "All",
+      filterSet: "Set",
+      filterNotSet: "Not Set",
+      filterWithCount: "{label} ({count, number})",
+      durationDays: "{count, plural, one {# day} other {# days}}",
+      durationMonths: "{count, plural, one {# month} other {# months}}",
+      durationYears: "{count, plural, one {# year} other {# years}}",
+      durationYearsAndMonths:
+        "{years, plural, one {# year} other {# years}} and {months, plural, one {# month} other {# months}}",
+      empty: "No matching item categories.",
+      loadError: "Could not load item categories.",
+      retry: "Try Again",
+      viewForbidden: "You do not have permission to view item categories.",
+      editExpirationFor: "Edit Expiration for {name}",
+      moreActionsFor: "More Actions for {name}",
+      expirationRule: "Expiration Rule",
+      noAutomaticExpiration: "No Automatic Expiration",
+      noAutomaticExpirationDescription:
+        "Batches get an expiration date only if one is entered manually.",
+      yearsAndMonths: "Years and Months",
+      yearsAndMonthsDescription: "A calendar shelf life, such as 1 year and 6 months.",
+      days: "Days",
+      daysDescription: "An exact count from 1 to {max, number} days.",
+      months: "Months",
+      years: "Years",
+      durationRangeHint: "{min, number} to {max, number}",
+      yearsInvalid: "Enter whole years from 0 to {max, number}.",
+      monthsInvalid:
+        "Enter whole months from 0 to {max, number}. Add a year for 12 months or more.",
+      calendarTotalInvalid: "Choose a total between 1 month and {maxYears, number} years.",
+      invalidDaysDuration: "Enter a whole number from 1 to {max, number} days.",
+      previewExpiresOn: "A batch received today expires on <strong>{date}</strong>.",
+      previewNoExpiration: "New batches in this category get no expiration date.",
+      previewUnavailable: "The expiration preview appears once the duration is valid.",
+      howRuleApplies: "How This Rule Applies",
+      ruleNewBatchesOnly:
+        "Only new batches use it. Existing batches and manually entered dates keep their dates.",
+      ruleSupplierReceivingDate: "Supplier batches count from the GRN receiving date.",
+      ruleMovesKeepSourceDate:
+        "Warehouse moves and delivery-note receipts keep the source batch’s expiration.",
+      invalidSettings: "Check the expiration duration, then try again.",
+      categoryUnavailable:
+        "This category is no longer available. Close this panel and refresh the list.",
+      editForbidden: "You do not have permission to edit this category’s expiration duration.",
+      signInRequired: "Sign in again to save this expiration duration.",
+      saveError: "Could not save the expiration duration. Try again.",
+      saveSuccess: "Expiration duration saved.",
+      saving: "Saving…",
     },
     warehouseSelect: {
       allWarehouses: "All warehouses",
@@ -6350,6 +6472,8 @@ export const translations: Record<Locale, TranslationKeys> = {
         timezone: "Timezone",
         timezonePlaceholder: "America/New_York",
         timezoneDescription: "Defaults to company timezone if not set",
+        timezoneInvalid:
+          "Enter a valid timezone name, such as Asia/Manila, or leave this field blank.",
         receiptCustomizationTitle: "Receipt Customization",
         receiptCustomizationDescription: "Customize receipts for this business unit",
         receiptHeader: "Receipt Header",
@@ -9039,6 +9163,22 @@ export const translations: Record<Locale, TranslationKeys> = {
       qty: "Qty:",
       receiving: "Receiving...",
       confirmReceive: "Confirm Receive",
+      receiveSuccess: "Delivery note received.",
+      receiveFailed: "Could not receive the delivery note. Refresh and try again.",
+      submitReceivingAction: "Submit Receiving",
+      receiveDiscrepancyNotesRequired: "Enter discrepancy notes before submitting.",
+      receiveBatchExpirationConflict:
+        "The same batch has different received dates or expiration dates in the source and destination warehouses. Verify both batch records and correct any mismatch before retrying.",
+      receiveLocationUnavailable:
+        "The receiving warehouse or storage location is unavailable. Ask your warehouse administrator to check that both are active and the location can store stock, then try again.",
+      receiveExpirationInvalid:
+        "The recorded receiving date and category duration produce an invalid expiration date. Check the receiving date and shorten the duration in Item Categories if needed, then try again.",
+      receiveForbidden:
+        "You do not have permission to complete this receiving action. Ask an administrator to check your receiving access, then refresh and try again.",
+      acceptUnexpectedItemSuccess: "Unexpected item accepted and posted to inventory.",
+      acceptUnexpectedItemFailed: "Could not accept the unexpected item. Refresh and try again.",
+      acceptOverageSuccess: "Overage accepted and posted to inventory.",
+      acceptOverageFailed: "Could not accept the overage. Refresh and try again.",
       voidInformation: "Void Information",
       voidReason: "Void Reason",
       voidDeliveryNote: "Void Delivery Note",
@@ -10215,8 +10355,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       retryCalculationUnits: "Retry loading units",
       generatedAtLine: "Generated At: {date}",
       sortedByItemName: "Sorted By Item Name",
-      totalFullPackingUnits:
-        "{kind, select, box {Total Full Boxes} other {Total Full {code}}}",
+      totalFullPackingUnits: "{kind, select, box {Total Full Boxes} other {Total Full {code}}}",
       reportedItems: "Reported Items",
       excludedItems:
         "{kind, select, box {Excluded · No Box Size} other {Excluded · No {code} Size}}",
@@ -11271,7 +11410,8 @@ export const translations: Record<Locale, TranslationKeys> = {
     },
     linkStockRequisitionsDialog: {
       title: "Link Stock Requisitions",
-      description: "{supplier} · Choose a load list item, then tick the requisition lines it fulfills.",
+      description:
+        "{supplier} · Choose a load list item, then tick the requisition lines it fulfills.",
       loadListItems: "Load List Items",
       itemCount: "{count, plural, one {# Item} other {# Items}}",
       noItems: "This load list has no items to link.",
@@ -12316,6 +12456,11 @@ export const translations: Record<Locale, TranslationKeys> = {
       postAndPrint: "过账并打印标签",
       postPutawaySuccess: "上架已成功过账",
       postPutawayError: "上架过账失败",
+      postExpirationInvalid: "到期日期将超过 9999 年。请在商品类别中缩短有效期，然后重试。",
+      postReceiptUnavailable:
+        "此任务的收货单已不可用。请刷新任务列表，如果任务仍然显示，请联系库存管理员。",
+      postTimezoneInvalid:
+        "接收仓库所属业务单元的时区无效。请联系管理员在业务单元设置中更正时区，然后重试。",
       putawayLabelReference: "上架",
       printLabelsSuccess: "箱标签已发送到打印机",
       printLabelsError: "上架已过账，但标签打印失败",
@@ -12345,6 +12490,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       Dashboard: "仪表板",
       Inventory: "库存",
       "Item Master": "商品主档",
+      "Item Categories": "商品类别",
       "Stock In Transit": "在途库存",
       "Create Item": "创建商品",
       "Edit Item": "编辑商品",
@@ -12394,6 +12540,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       dashboard: "仪表板",
       inventory: "库存",
       items: "商品主档",
+      "item-categories": "商品类别",
       "stock-in-transit": "在途库存",
       warehouses: "仓库",
       stock: "库存交易",
@@ -12447,6 +12594,58 @@ export const translations: Record<Locale, TranslationKeys> = {
       loading: "正在加载类别...",
       loadError: "无法加载类别，请重新搜索。",
       retryLoadMore: "重试加载更多",
+    },
+    itemCategoriesPage: {
+      title: "商品类别",
+      description: "设置各商品类别中新收货批次的有效期。",
+      searchCategories: "搜索类别",
+      category: "类别",
+      shelfLife: "保质期",
+      lastUpdated: "最后更新",
+      notSet: "未设置",
+      filterByExpiration: "按有效期筛选",
+      filterAll: "全部",
+      filterSet: "已设置",
+      filterNotSet: "未设置",
+      filterWithCount: "{label}（{count, number}）",
+      durationDays: "{count, number} 天",
+      durationMonths: "{count, number} 个月",
+      durationYears: "{count, number} 年",
+      durationYearsAndMonths: "{years, number} 年 {months, number} 个月",
+      empty: "未找到匹配的商品类别。",
+      loadError: "无法加载商品类别。",
+      retry: "重试",
+      viewForbidden: "您没有查看商品类别的权限。",
+      editExpirationFor: "编辑{name}的有效期",
+      moreActionsFor: "{name}的更多操作",
+      expirationRule: "有效期规则",
+      noAutomaticExpiration: "不自动设置到期日期",
+      noAutomaticExpirationDescription: "仅在手动输入时，批次才会有到期日期。",
+      yearsAndMonths: "年和月",
+      yearsAndMonthsDescription: "按日历计算的保质期，例如 1 年 6 个月。",
+      days: "天",
+      daysDescription: "精确天数，范围为 1 到 {max, number} 天。",
+      months: "月",
+      years: "年",
+      durationRangeHint: "{min, number} 到 {max, number}",
+      yearsInvalid: "请输入 0 到 {max, number} 之间的整数年。",
+      monthsInvalid: "请输入 0 到 {max, number} 之间的整数月。12 个月或以上请改为增加年份。",
+      calendarTotalInvalid: "总时长应介于 1 个月与 {maxYears, number} 年之间。",
+      invalidDaysDuration: "请输入 1 到 {max, number} 之间的整数天数。",
+      previewExpiresOn: "今日收货的批次将于 <strong>{date}</strong> 到期。",
+      previewNoExpiration: "此类别的新批次不会有到期日期。",
+      previewUnavailable: "有效期有效后将显示到期日期预览。",
+      howRuleApplies: "规则适用方式",
+      ruleNewBatchesOnly: "仅适用于新批次。现有批次和手动输入的到期日期保持不变。",
+      ruleSupplierReceivingDate: "供应商批次从收货单（GRN）的收货日期开始计算。",
+      ruleMovesKeepSourceDate: "仓库调拨和送货单收货沿用来源批次的到期日期。",
+      invalidSettings: "请检查有效期，然后重试。",
+      categoryUnavailable: "此类别已不可用。请关闭此面板并刷新列表。",
+      editForbidden: "您没有编辑此类别有效期的权限。",
+      signInRequired: "请重新登录以保存此有效期。",
+      saveError: "无法保存有效期，请重试。",
+      saveSuccess: "有效期已保存。",
+      saving: "正在保存…",
     },
     warehouseSelect: {
       allWarehouses: "所有仓库",
@@ -13688,6 +13887,7 @@ export const translations: Record<Locale, TranslationKeys> = {
         timezone: "时区",
         timezonePlaceholder: "America/New_York",
         timezoneDescription: "未设置时默认使用公司时区",
+        timezoneInvalid: "请输入有效的时区名称，例如 Asia/Manila，或将此字段留空。",
         receiptCustomizationTitle: "收据自定义",
         receiptCustomizationDescription: "自定义该业务单元的收据内容",
         receiptHeader: "收据抬头",
@@ -16264,6 +16464,21 @@ export const translations: Record<Locale, TranslationKeys> = {
       qty: "数量：",
       receiving: "接收中...",
       confirmReceive: "确认接收",
+      receiveSuccess: "已接收送货单。",
+      receiveFailed: "无法接收送货单。请刷新后重试。",
+      submitReceivingAction: "提交收货",
+      receiveDiscrepancyNotesRequired: "请填写差异备注后再提交。",
+      receiveBatchExpirationConflict:
+        "同一批次在来源仓库和目标仓库的收货日期或到期日期不同。请核对两处的批次记录，纠正错误后再试。",
+      receiveLocationUnavailable:
+        "收货仓库或存储库位不可用。请仓库管理员确认两者均已启用且库位可存放库存后，再重试。",
+      receiveExpirationInvalid:
+        "记录的收货日期与类别有效期计算出的到期日期无效。请核对收货日期，并在需要时到商品类别中缩短有效期，然后重试。",
+      receiveForbidden: "您没有权限完成此收货操作。请联系管理员检查收货权限，刷新后再试。",
+      acceptUnexpectedItemSuccess: "已接受未预期商品并计入库存。",
+      acceptUnexpectedItemFailed: "无法接受未预期商品。请刷新后重试。",
+      acceptOverageSuccess: "已接受超收数量并计入库存。",
+      acceptOverageFailed: "无法接受超收数量。请刷新后重试。",
       voidInformation: "作废信息",
       voidReason: "作废原因",
       voidDeliveryNote: "作废送货单",

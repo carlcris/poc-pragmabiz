@@ -20,6 +20,7 @@ import {
 } from "@/lib/items/itemUnitOptions";
 import { DEFAULT_PRICE_TIER_CODE } from "@/lib/pricing/itemPriceTiers";
 import { getCurrentPricingDate } from "@/lib/pricing/pricing-date";
+import type { ItemCategoryExpirationUnit } from "@/types/item-category";
 
 type DbItem = {
   id: string;
@@ -33,7 +34,6 @@ type DbItem = {
   item_name_cn: string | null;
   description: string | null;
   dimensions: Item["dimensions"] | null;
-  category_id: string | null;
   item_type: string;
   material: string | null;
   uom_id: string;
@@ -66,13 +66,14 @@ type ItemWarehouseRow = {
 };
 type DbItemCategory = {
   id: string;
+  company_id: string;
   name: string;
-  code: string;
+  deleted_at: string | null;
+  expiration_duration: number | null;
+  expiration_unit: ItemCategoryExpirationUnit | null;
 };
 type DbUoM = {
-  id: string;
   code: string;
-  name: string;
 };
 
 const normalizeDimensions = (value: unknown): Item["dimensions"] | null => {
@@ -238,21 +239,21 @@ const validateImportCostFields = (importCost: number | null, importCurrency: str
 };
 
 const ITEM_DETAIL_SELECT = `
-  *,
+  id, company_id, item_code, supplier_code, sop, reorder_level, reorder_quantity,
+  item_name, item_name_cn, description, dimensions, item_type, material, uom_id,
+  purchase_price, import_cost, import_currency, sales_price, image_url, custom_fields,
+  is_active, created_at, updated_at,
   item_category:item_categories!items_category_id_fkey (
-    id,
-    name,
-    code
+    id, company_id, name, deleted_at, expiration_duration, expiration_unit
   ),
   unit_of_measure:units_of_measure!items_uom_id_fkey (
-    id,
-    code,
-    name
+    code
   )
 `;
 
 type ItemDetailUnitOptionRow = DbItemUnitOptionRow & { is_inventory_preview: boolean };
-type ItemWithInventoryPreview = Item & Pick<ItemDetail, "inventoryPreviewUnit">;
+type ItemWithInventoryPreview = Item &
+  Pick<ItemDetail, "inventoryPreviewUnit" | "categoryExpiration">;
 
 const fetchItemUnitOptions = async (
   supabase: SupabaseClient<Database>,
@@ -331,6 +332,16 @@ function transformDbItem(
     uom: dbItem.unit_of_measure?.code || "",
     uomId: dbItem.uom_id,
     category: dbItem.item_category?.name || "",
+    categoryExpiration:
+      dbItem.item_category &&
+      dbItem.item_category.company_id === dbItem.company_id &&
+      dbItem.item_category.deleted_at === null
+        ? {
+            categoryId: dbItem.item_category.id,
+            expirationDuration: dbItem.item_category.expiration_duration,
+            expirationUnit: dbItem.item_category.expiration_unit,
+          }
+        : null,
     purchasePrice: Number(dbItem.purchase_price) || 0,
     importCost: dbItem.import_cost == null ? null : Number(dbItem.import_cost),
     importCurrency: dbItem.import_currency,
@@ -409,13 +420,12 @@ async function GETHandler(request: NextRequest, { params }: { params: Promise<{ 
       .select(ITEM_DETAIL_SELECT)
       .eq("id", id)
       .is("deleted_at", null)
+      .returns<ItemRow[]>()
       .maybeSingle();
 
     if (error) {
-      return NextResponse.json(
-        { error: "Failed to fetch item", details: error.message },
-        { status: 500 }
-      );
+      console.error("Failed to fetch item", { itemId: id, error });
+      return NextResponse.json({ error: "Failed to fetch item" }, { status: 500 });
     }
 
     if (!fetchedItem) {
@@ -471,13 +481,7 @@ async function GETHandler(request: NextRequest, { params }: { params: Promise<{ 
     // Transform and return
     const item = maskItemPricingDetails(
       {
-        ...transformDbItem(
-          data as ItemRow,
-          unitOptionRows,
-          priceTiers,
-          defaultPricingTier,
-          canViewSop
-        ),
+        ...transformDbItem(data, unitOptionRows, priceTiers, defaultPricingTier, canViewSop),
         onHand,
         allocated,
         available,
@@ -500,7 +504,8 @@ async function GETHandler(request: NextRequest, { params }: { params: Promise<{ 
         canEditSop,
       },
     });
-  } catch {
+  } catch (error) {
+    console.error("Failed to fetch item details", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
@@ -568,10 +573,8 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
         .maybeSingle();
 
       if (importFieldsError) {
-        return NextResponse.json(
-          { error: "Failed to check item import cost", details: importFieldsError.message },
-          { status: 500 }
-        );
+        console.error("Failed to check item import cost", { itemId: id, error: importFieldsError });
+        return NextResponse.json({ error: "Failed to check item import cost" }, { status: 500 });
       }
 
       const effectiveImportCost =
@@ -601,10 +604,8 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
       .maybeSingle();
 
     if (existError) {
-      return NextResponse.json(
-        { error: "Failed to check item", details: existError.message },
-        { status: 500 }
-      );
+      console.error("Failed to check item", { itemId: id, error: existError });
+      return NextResponse.json({ error: "Failed to check item" }, { status: 500 });
     }
 
     if (!existing) {
@@ -692,13 +693,12 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
       .update(updateData)
       .eq("id", id)
       .select(ITEM_DETAIL_SELECT)
+      .returns<ItemRow[]>()
       .single();
 
     if (updateError) {
-      return NextResponse.json(
-        { error: "Failed to update item", details: updateError.message },
-        { status: 500 }
-      );
+      console.error("Failed to update item", { itemId: id, error: updateError });
+      return NextResponse.json({ error: "Failed to update item" }, { status: 500 });
     }
 
     if (resolvedUomId) {
@@ -712,10 +712,11 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
         .maybeSingle();
 
       if (baseUnitOptionError) {
-        return NextResponse.json(
-          { error: "Failed to load item base barcode", details: baseUnitOptionError.message },
-          { status: 500 }
-        );
+        console.error("Failed to load item base barcode", {
+          itemId: id,
+          error: baseUnitOptionError,
+        });
+        return NextResponse.json({ error: "Failed to load item base barcode" }, { status: 500 });
       }
 
       if (existingBaseUnitOption) {
@@ -729,8 +730,12 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
           .eq("company_id", existing.company_id);
 
         if (baseUpdateError) {
+          console.error("Failed to update item base barcode", {
+            itemId: id,
+            error: baseUpdateError,
+          });
           return NextResponse.json(
-            { error: "Failed to update item base barcode", details: baseUpdateError.message },
+            { error: "Failed to update item base barcode" },
             { status: 500 }
           );
         }
@@ -752,8 +757,12 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
         });
 
         if (baseInsertError) {
+          console.error("Failed to create item base barcode", {
+            itemId: id,
+            error: baseInsertError,
+          });
           return NextResponse.json(
-            { error: "Failed to create item base barcode", details: baseInsertError.message },
+            { error: "Failed to create item base barcode" },
             { status: 500 }
           );
         }
@@ -777,13 +786,7 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
     const canViewSop = hasCapability(capabilities, GRANULAR_CAPABILITIES.ITEM_SOP_VIEW);
     const canEditSop = hasCapability(capabilities, GRANULAR_CAPABILITIES.ITEM_SOP_EDIT, "edit");
     const item = maskItemPricingDetails(
-      transformDbItem(
-        updatedItem as ItemRow,
-        unitOptionRows,
-        priceTiers,
-        defaultPricingTier,
-        canViewSop
-      ),
+      transformDbItem(updatedItem, unitOptionRows, priceTiers, defaultPricingTier, canViewSop),
       canViewPricingDetails
     );
 
@@ -801,7 +804,8 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
         canEditSop,
       },
     });
-  } catch {
+  } catch (error) {
+    console.error("Failed to update item", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
@@ -855,10 +859,8 @@ async function DELETEHandler(
       .eq("id", id);
 
     if (deleteError) {
-      return NextResponse.json(
-        { error: "Failed to delete item", details: deleteError.message },
-        { status: 500 }
-      );
+      console.error("Failed to delete item", { itemId: id, error: deleteError });
+      return NextResponse.json({ error: "Failed to delete item" }, { status: 500 });
     }
 
     setActivityContext({
@@ -868,7 +870,8 @@ async function DELETEHandler(
     });
 
     return NextResponse.json({ message: "Item deleted successfully" });
-  } catch {
+  } catch (error) {
+    console.error("Failed to delete item", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

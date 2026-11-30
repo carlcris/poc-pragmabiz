@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { Children, type ComponentProps, type MouseEvent } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { translations } from "@/lib/i18n/translations";
 import type { DeliveryNote } from "@/types/delivery-note";
@@ -12,6 +13,13 @@ const mocks = vi.hoisted(() => ({
   detail: null as DeliveryNote | null,
   isLoading: false,
   locale: "en" as "en" | "zh",
+  receive: vi.fn(),
+  isReceiving: false,
+  receiveButton: undefined as ComponentProps<"button"> | undefined,
+  acceptOverage: vi.fn(),
+  isAcceptingOverage: false,
+  acceptButton: undefined as ComponentProps<"button"> | undefined,
+  receiptState: null as { values: unknown[]; index: number } | null,
 }));
 
 const businessUnits = [
@@ -28,6 +36,42 @@ vi.mock("next-intl", () => ({
   useTranslations: (namespace: "deliveryNotesPage" | "deliveryNoteDetailPage") => (key: string) =>
     translations[mocks.locale][namespace][key],
 }));
+vi.mock("react", async (load) => {
+  const actual = await load<typeof import("react")>();
+  return {
+    ...actual,
+    useState: (initialValue: unknown) => {
+      const state = mocks.receiptState;
+      if (!state) return actual.useState(initialValue);
+      const index = state.index++;
+      if (!(index in state.values)) {
+        state.values[index] = typeof initialValue === "function" ? initialValue() : initialValue;
+      }
+      return [
+        state.values[index],
+        (value: unknown) => {
+          state.values[index] = typeof value === "function" ? value(state.values[index]) : value;
+        },
+      ];
+    },
+  };
+});
+vi.mock("@/components/ui/button", async (load) => {
+  const actual = await load<typeof import("@/components/ui/button")>();
+  return {
+    ...actual,
+    Button: (props: ComponentProps<typeof actual.Button>) => {
+      const t = translations[mocks.locale].deliveryNoteDetailPage;
+      if (props.children === t.confirmReceive || props.children === t.receiving) {
+        mocks.receiveButton = props;
+      }
+      if (Children.toArray(props.children).includes("Accept")) {
+        mocks.acceptButton = props;
+      }
+      return <actual.Button {...props} />;
+    },
+  };
+});
 vi.mock("@/stores/businessUnitStore", () => ({
   useBusinessUnitStore: <T,>(
     selector: (state: {
@@ -65,8 +109,11 @@ vi.mock("@/hooks/useDeliveryNotes", () => {
     useAddDeliveryNoteItems: mutation,
     useAdjustDispatchedDeliveryNoteItem: mutation,
     useAcceptDeliveryNoteReceivingException: mutation,
-    useAcceptDeliveryNoteReceivingOverage: mutation,
-    useReceiveDeliveryNote: mutation,
+    useAcceptDeliveryNoteReceivingOverage: () => ({
+      mutateAsync: mocks.acceptOverage,
+      isPending: mocks.isAcceptingOverage,
+    }),
+    useReceiveDeliveryNote: () => ({ mutateAsync: mocks.receive, isPending: mocks.isReceiving }),
     useRejectDeliveryNoteReceivingException: mutation,
     useRejectDeliveryNoteReceivingOverage: mutation,
   };
@@ -74,6 +121,7 @@ vi.mock("@/hooks/useDeliveryNotes", () => {
 vi.mock("@/hooks/usePickLists", () => ({ useCreatePickList: () => ({ isPending: false }) }));
 vi.mock("@/hooks/useStockRequests", () => ({ useStockRequests: () => ({ data: { data: [] } }) }));
 vi.mock("@/hooks/useUsers", () => ({ useUsers: () => ({ data: { data: [] } }) }));
+vi.mock("@/lib/supabase/client", () => ({ supabase: { auth: {} } }));
 
 const deliveryNote: DeliveryNote = {
   id: "transfer",
@@ -121,7 +169,61 @@ beforeEach(() => {
   mocks.detail = deliveryNote;
   mocks.isLoading = false;
   mocks.locale = "en";
+  mocks.receive.mockReset();
+  mocks.isReceiving = false;
+  mocks.receiveButton = undefined;
+  mocks.acceptOverage.mockReset();
+  mocks.isAcceptingOverage = false;
+  mocks.acceptButton = undefined;
+  mocks.receiptState = null;
 });
+
+it.each([
+  {
+    failure: "a batch date conflict",
+    code: "DELIVERY_NOTE_BATCH_EXPIRATION_CONFLICT",
+    messageKey: "receiveBatchExpirationConflict",
+    locale: "en",
+  },
+  {
+    failure: "a receiving access denial",
+    code: "DELIVERY_NOTE_RECEIVING_FORBIDDEN",
+    messageKey: "receiveForbidden",
+    locale: "zh",
+  },
+] as const)(
+  "keeps transfer receipt controls available after $failure",
+  async ({ code, messageKey, locale }) => {
+    mocks.locale = locale;
+    const t = translations[locale].deliveryNoteDetailPage;
+    mocks.currentBusinessUnitId = "requesting-bu";
+    mocks.detail = { ...deliveryNote, requesting_warehouse_id: "requesting-warehouse" };
+    mocks.receiptState = { values: [], index: 0 };
+    mocks.receive.mockRejectedValue(
+      new Error("Fallback API message", {
+        cause: { code },
+      })
+    );
+    const renderDetail = () => {
+      if (mocks.receiptState) mocks.receiptState.index = 0;
+      return renderToStaticMarkup(<DeliveryNoteDetailPage />);
+    };
+
+    expect(renderDetail()).toContain(t.confirmReceive);
+    await mocks.receiveButton?.onClick?.({} as MouseEvent<HTMLButtonElement>);
+    const failed = renderDetail();
+    expect(failed).toContain(t[messageKey]);
+    expect(failed).toContain(t.confirmReceive);
+    expect(failed).not.toContain("Fallback API message");
+    expect(mocks.receiveButton?.disabled).toBe(false);
+
+    mocks.isReceiving = true;
+    expect(renderDetail()).toContain(t.receiving);
+    expect(mocks.receiveButton?.disabled).toBe(true);
+    await mocks.receiveButton?.onClick?.({} as MouseEvent<HTMLButtonElement>);
+    expect(mocks.receive).toHaveBeenCalledTimes(1);
+  }
+);
 
 describe("delivery-note transfer business-unit labels", () => {
   it.each(["requesting-bu", "fulfilling-bu"])(
@@ -241,39 +343,41 @@ describe("delivery-note detail business-unit perspective", () => {
   });
 });
 
+const noteWithOverage: DeliveryNote = {
+  ...deliveryNote,
+  status: "received",
+  can_view_receiving_details: true,
+  delivery_note_items: [
+    {
+      id: "overage-line",
+      company_id: deliveryNote.company_id,
+      dn_id: deliveryNote.id,
+      sr_id: "stock-request",
+      sr_item_id: "stock-request-line",
+      requesting_warehouse_id: "requesting-warehouse",
+      fulfilling_warehouse_id: "fulfilling-warehouse",
+      item_id: "item",
+      uom_id: "unit",
+      allocated_qty: 10,
+      picked_qty: 10,
+      short_qty: 0,
+      dispatched_qty: 10,
+      received_qty: 12,
+      receiving_status: "over",
+      receiving_variance_qty: 2,
+      receiving_overage_review_status: "pending_review",
+      created_at: deliveryNote.created_at,
+      updated_at: deliveryNote.updated_at,
+      items: [{ item_name: "Polystyrene Moulding", item_code: "PM057WT000" }],
+      units_of_measure: { code: "BOX" },
+      stock_requests: { request_code: "SR-OVERAGE-001" },
+    },
+  ],
+};
+
 it("shows the code below the item name in both detail and overage rows", () => {
   mocks.currentBusinessUnitId = "requesting-bu";
-  mocks.detail = {
-    ...deliveryNote,
-    status: "received",
-    can_view_receiving_details: true,
-    delivery_note_items: [
-      {
-        id: "overage-line",
-        company_id: deliveryNote.company_id,
-        dn_id: deliveryNote.id,
-        sr_id: "stock-request",
-        sr_item_id: "stock-request-line",
-        requesting_warehouse_id: "requesting-warehouse",
-        fulfilling_warehouse_id: "fulfilling-warehouse",
-        item_id: "item",
-        uom_id: "unit",
-        allocated_qty: 10,
-        picked_qty: 10,
-        short_qty: 0,
-        dispatched_qty: 10,
-        received_qty: 12,
-        receiving_status: "over",
-        receiving_variance_qty: 2,
-        receiving_overage_review_status: "pending_review",
-        created_at: deliveryNote.created_at,
-        updated_at: deliveryNote.updated_at,
-        items: [{ item_name: "Polystyrene Moulding", item_code: "PM057WT000" }],
-        units_of_measure: { code: "BOX" },
-        stock_requests: { request_code: "SR-OVERAGE-001" },
-      },
-    ],
-  };
+  mocks.detail = noteWithOverage;
 
   const html = renderToStaticMarkup(<DeliveryNoteDetailPage />);
   const [itemDetails, overageReview] = html.match(/<table\b[^>]*>[\s\S]*?<\/table>/g) ?? [];
@@ -284,4 +388,33 @@ it("shows the code below the item name in both detail and overage rows", () => {
   expect(overageReview).toContain(
     `${itemIdentity}<div class="text-xs text-muted-foreground">SR-OVERAGE-001</div></td>`
   );
+});
+
+it("leaves the overage in review with an actionable expiration error", async () => {
+  const t = translations.en.deliveryNoteDetailPage;
+  mocks.currentBusinessUnitId = "requesting-bu";
+  mocks.detail = noteWithOverage;
+  mocks.receiptState = { values: [], index: 0 };
+  mocks.acceptOverage.mockRejectedValue(
+    new Error("Fallback API message", { cause: { code: "DELIVERY_NOTE_EXPIRATION_INVALID" } })
+  );
+  const renderDetail = () => {
+    if (mocks.receiptState) mocks.receiptState.index = 0;
+    return renderToStaticMarkup(<DeliveryNoteDetailPage />);
+  };
+
+  renderDetail();
+  expect(mocks.acceptButton?.disabled).toBe(false);
+  await mocks.acceptButton?.onClick?.({} as MouseEvent<HTMLButtonElement>);
+  const failed = renderDetail();
+  expect(failed).toContain(t.receiveExpirationInvalid);
+  expect(failed).toContain(t.receivingReviewPendingReview);
+  expect(failed).not.toContain("Fallback API message");
+  expect(mocks.acceptButton?.disabled).toBe(false);
+
+  mocks.isAcceptingOverage = true;
+  renderDetail();
+  expect(mocks.acceptButton?.disabled).toBe(true);
+  await mocks.acceptButton?.onClick?.({} as MouseEvent<HTMLButtonElement>);
+  expect(mocks.acceptOverage).toHaveBeenCalledTimes(1);
 });

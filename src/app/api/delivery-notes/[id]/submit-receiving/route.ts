@@ -1,6 +1,10 @@
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { NextRequest, NextResponse } from "next/server";
 import { requireDeliveryNoteReceivingAccess } from "@/lib/delivery-notes/permissions";
+import {
+  DELIVERY_NOTE_RECEIVING_FORBIDDEN_ERROR,
+  getDeliveryNoteReceiveError,
+} from "@/lib/delivery-notes/receive-errors";
 import { notifyBusinessUnits } from "@/app/api/_lib/workflow-notifications";
 import {
   fetchDeliveryNote,
@@ -40,6 +44,9 @@ const userSafeSubmitMessage = (message: string | undefined) => {
 async function POSTHandler(request: NextRequest, context: RouteContext) {
   try {
     const unauthorized = await requireDeliveryNoteReceivingAccess("edit");
+    if (unauthorized?.status === 403) {
+      return NextResponse.json(DELIVERY_NOTE_RECEIVING_FORBIDDEN_ERROR, { status: 403 });
+    }
     if (unauthorized) return unauthorized;
 
     const auth = await getAuthContext();
@@ -60,7 +67,10 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
     const canReceive = isReceivingBusinessUnit(businessUnitId, header.requesting_business_unit_id);
     if (!canReceive) {
       return NextResponse.json(
-        { error: "Only the receiving business unit can submit receiving" },
+        {
+          error: "Only the receiving business unit can submit receiving",
+          code: "DELIVERY_NOTE_RECEIVING_FORBIDDEN",
+        },
         { status: 403 }
       );
     }
@@ -83,7 +93,17 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
 
     if (error) {
       console.error("Error submitting delivery note receiving:", error);
-      return NextResponse.json({ error: userSafeSubmitMessage(error.message) }, { status: 400 });
+      const knownError = getDeliveryNoteReceiveError(error);
+      if (knownError) {
+        return NextResponse.json(
+          { error: knownError.error, code: knownError.code },
+          { status: knownError.status }
+        );
+      }
+      return NextResponse.json(
+        { error: userSafeSubmitMessage(error.message) },
+        { status: error.code === "P0001" ? 400 : 500 }
+      );
     }
 
     try {

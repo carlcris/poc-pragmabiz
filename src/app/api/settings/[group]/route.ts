@@ -5,6 +5,10 @@ import { requirePermission } from "@/lib/auth";
 import { RESOURCES } from "@/constants/resources";
 import type { Setting, SettingValue, SettingsGroupKey } from "@/types/settings";
 import { generatedCodePaddingSchema } from "@/lib/validations/settings/generated-code-padding";
+import {
+  BUSINESS_UNIT_TIMEZONE_INVALID,
+  createBusinessUnitTimezoneSchema,
+} from "@/lib/validations/settings/business-unit";
 
 const COMPANY_SETTINGS_PROJECTION =
   "code, name, legal_name, tax_id, email, phone, address_line1, address_line2, city, state, postal_code, country, currency_code, is_active, document_code_digits, warehouse_location_code_digits";
@@ -202,6 +206,21 @@ async function PUTHandler(request: NextRequest, context: { params: Promise<{ gro
     }
 
     const body = requestBody as Record<string, SettingValue>;
+
+    if (group === "business_unit" && Object.hasOwn(body, "timezone")) {
+      const timezone = createBusinessUnitTimezoneSchema().safeParse(body.timezone);
+      if (!timezone.success) {
+        return NextResponse.json(
+          {
+            error:
+              "Enter a valid timezone, such as Asia/Manila, or leave it blank to use the default.",
+            code: BUSINESS_UNIT_TIMEZONE_INVALID,
+          },
+          { status: 400 }
+        );
+      }
+      body.timezone = timezone.data;
+    }
 
     if (group === "company") {
       const padding = generatedCodePaddingSchema.partial().safeParse(body);

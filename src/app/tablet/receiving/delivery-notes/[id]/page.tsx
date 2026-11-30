@@ -1,6 +1,7 @@
 "use client";
 
 import { parseItemBatchQr, serializeItemBatchQr } from "@/lib/item-batch-qr";
+import { getDeliveryNoteReceiveErrorMessage } from "@/lib/delivery-notes/receive-error-message";
 import { useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -188,6 +189,7 @@ type ReceivingLine = {
 
 export default function TabletDeliveryNoteReceivingPage() {
   const t = useTranslations("deliveryNotesPage");
+  const tReceive = useTranslations("deliveryNoteDetailPage");
   const params = useParams();
   const router = useRouter();
   const deliveryNoteId = params.id as string;
@@ -204,6 +206,15 @@ export default function TabletDeliveryNoteReceivingPage() {
   const [receivingWarehouseId, setReceivingWarehouseId] = useState("");
   const [showCamera, setShowCamera] = useState(false);
   const [discrepancyNotes, setDiscrepancyNotes] = useState("");
+  const [submitError, setSubmitError] = useState<{
+    deliveryNoteId: string;
+    message: string;
+  } | null>(null);
+  const [exceptionReviewError, setExceptionReviewError] = useState<{
+    deliveryNoteId: string;
+    exceptionId: string;
+    message: string;
+  } | null>(null);
   const discrepancyNotesRef = useRef<HTMLTextAreaElement | null>(null);
 
   const lines = useMemo<ReceivingLine[]>(() => {
@@ -321,6 +332,7 @@ export default function TabletDeliveryNoteReceivingPage() {
       });
 
       setScanCode("");
+      setSubmitError(null);
       if (response.result.isUnexpected) {
         toast.warning("Unexpected item recorded for review");
       } else if (response.result.isOverReceived) {
@@ -340,6 +352,7 @@ export default function TabletDeliveryNoteReceivingPage() {
         scanId: scan.id,
         reason: "Voided from tablet receiving",
       });
+      setSubmitError(null);
       toast.success("Scan voided");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to void scan");
@@ -347,8 +360,10 @@ export default function TabletDeliveryNoteReceivingPage() {
   };
 
   const handleSubmitReceiving = async () => {
+    if (!canSubmit) return;
+    setSubmitError(null);
     if (totals.hasVariance && !discrepancyNotes.trim()) {
-      toast.error("Enter discrepancy notes before submitting");
+      setSubmitError({ deliveryNoteId, message: tReceive("receiveDiscrepancyNotesRequired") });
       discrepancyNotesRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       discrepancyNotesRef.current?.focus();
       return;
@@ -363,10 +378,13 @@ export default function TabletDeliveryNoteReceivingPage() {
           discrepancyNotes: totals.hasVariance ? discrepancyNotes.trim() : undefined,
         },
       });
-      toast.success("Delivery note received");
+      toast.success(tReceive("receiveSuccess"));
       router.push("/tablet/receiving");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to submit receiving");
+    } catch (error) {
+      setSubmitError({
+        deliveryNoteId,
+        message: getDeliveryNoteReceiveErrorMessage(error, tReceive),
+      });
     }
   };
 
@@ -383,19 +401,31 @@ export default function TabletDeliveryNoteReceivingPage() {
   };
 
   const handleAcceptException = async (exceptionId: string) => {
+    if (!deliveryNote || acceptExceptionMutation.isPending || rejectExceptionMutation.isPending) {
+      return;
+    }
+    setExceptionReviewError(null);
     try {
       await acceptExceptionMutation.mutateAsync({
         id: deliveryNoteId,
         exceptionId,
         notes: "Accepted from tablet receiving review",
       });
-      toast.success("Unexpected item accepted and posted to inventory");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to accept unexpected item");
+      toast.success(tReceive("acceptUnexpectedItemSuccess"));
+    } catch (error) {
+      setExceptionReviewError({
+        deliveryNoteId,
+        exceptionId,
+        message: getDeliveryNoteReceiveErrorMessage(error, tReceive, "acceptUnexpectedItemFailed"),
+      });
     }
   };
 
   const handleRejectException = async (exceptionId: string) => {
+    if (!deliveryNote || acceptExceptionMutation.isPending || rejectExceptionMutation.isPending) {
+      return;
+    }
+    setExceptionReviewError(null);
     try {
       await rejectExceptionMutation.mutateAsync({
         id: deliveryNoteId,
@@ -513,11 +543,20 @@ export default function TabletDeliveryNoteReceivingPage() {
                 {canViewReceivingDetails && isReceiving && (
                   <Button onClick={handleSubmitReceiving} disabled={!canSubmit}>
                     <Send className="mr-2 h-4 w-4" />
-                    Submit Receiving
+                    {submitReceivingMutation.isPending
+                      ? tReceive("receiving")
+                      : tReceive("submitReceivingAction")}
                   </Button>
                 )}
               </div>
             </div>
+            {canViewReceivingDetails &&
+              isReceiving &&
+              submitError?.deliveryNoteId === deliveryNoteId && (
+                <Alert variant="destructive" className="mt-4">
+                  <AlertDescription>{submitError.message}</AlertDescription>
+                </Alert>
+              )}
           </CardContent>
         </Card>
 
@@ -550,6 +589,14 @@ export default function TabletDeliveryNoteReceivingPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
+              {exceptionReviewError?.deliveryNoteId === deliveryNoteId &&
+                pendingExceptions.some(
+                  (exception) => exception.id === exceptionReviewError.exceptionId
+                ) && (
+                  <Alert variant="destructive">
+                    <AlertDescription>{exceptionReviewError.message}</AlertDescription>
+                  </Alert>
+                )}
               {exceptions.map((exception) => {
                 const labels = getExceptionItemLabel(exception);
                 const isPending = exception.status === "pending_review";
@@ -662,7 +709,10 @@ export default function TabletDeliveryNoteReceivingPage() {
               <Textarea
                 ref={discrepancyNotesRef}
                 value={discrepancyNotes}
-                onChange={(event) => setDiscrepancyNotes(event.target.value)}
+                onChange={(event) => {
+                  setDiscrepancyNotes(event.target.value);
+                  setSubmitError(null);
+                }}
                 placeholder="Enter discrepancy reason or receiving notes"
                 rows={3}
                 className="bg-white text-gray-900"

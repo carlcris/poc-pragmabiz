@@ -666,6 +666,10 @@ Confirm GRN.
 
 GRN inventory handoff begins when the receiving user submits the GRN for confirmation. The submit action creates business-unit-level putaway tasks by GRN line and batch code, copies each line's source unit and quantity-per-unit conversion, and records the staged receipt. Confirmation completes the GRN and atomically marks the linked load list received. At the Putaway Station, the operator selects an active warehouse in the destination business unit and a storable rack in that warehouse. Posting atomically creates or increments warehouse stock and batch/location inventory. The Putaway Station displays quantities from the task's unit snapshot, including **Total Qty** in base units. Operators can print labels when posting and reprint them from completed putaway.
 
+Mark Arrived resolves today's calendar date in the destination business unit's configured timezone (`settings`, group `business_unit`, key `timezone`; missing or blank defaults to `Asia/Manila`). The transactional database operation uses that date for the default Actual Arrival Date and the newly created GRN's Receiving Date. The API does not supply a UTC-derived date. Explicit date-only arrival values remain unchanged, and existing GRN dates are preserved. For example, at November 30, 2026 18:00 UTC, a Manila arrival and its new GRN are dated December 1, 2026; a category duration of one year and six months produces a June 1, 2028 batch expiration at putaway.
+
+When putaway creates a supplier batch, its received date comes from the GRN's recorded `receiving_date`. If the item's category has an expiration duration, the same transaction sets expiration to that date plus the configured days, calendar months, or calendar years. Putting the batch away on a later day does not extend its lifetime. Existing batch dates survive later partial postings, and changing category settings does not rewrite historical batches. Configure durations under **Inventory → Item Categories**; categories without a duration leave automatic expiration unset.
+
 ### Purchase Receipt Management
 
 #### POST /api/purchase-receipts

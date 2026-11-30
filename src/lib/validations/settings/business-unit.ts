@@ -1,6 +1,27 @@
 import { z } from "zod";
 
-export const createBusinessUnitSettingsSchema = () =>
+export const BUSINESS_UNIT_TIMEZONE_INVALID = "BUSINESS_UNIT_TIMEZONE_INVALID";
+
+const DEFAULT_TIMEZONE_ERROR =
+  "Enter a valid timezone, such as Asia/Manila, or leave it blank to use the default.";
+
+export const createBusinessUnitTimezoneSchema = (timezoneError = DEFAULT_TIMEZONE_ERROR) =>
+  z
+    .string({ error: timezoneError })
+    .trim()
+    .max(100, timezoneError)
+    .refine((value) => {
+      if (value === "") return true;
+      if (/^[+-]/.test(value)) return false;
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: value });
+        return true;
+      } catch {
+        return false;
+      }
+    }, timezoneError);
+
+export const createBusinessUnitSettingsSchema = (timezoneError = DEFAULT_TIMEZONE_ERROR) =>
   z.object({
     display_name: z
       .string()
@@ -50,11 +71,7 @@ export const createBusinessUnitSettingsSchema = () =>
       .max(100, "Country must be 100 characters or less")
       .optional()
       .or(z.literal("")),
-    timezone: z
-      .string()
-      .max(100, "Timezone must be 100 characters or less")
-      .optional()
-      .or(z.literal("")),
+    timezone: createBusinessUnitTimezoneSchema(timezoneError).optional(),
     operating_hours_start: z
       .string()
       .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Invalid time format (HH:MM)")

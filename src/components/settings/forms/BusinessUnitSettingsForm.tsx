@@ -18,7 +18,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { getApiErrorCode } from "@/lib/api";
 import {
+  BUSINESS_UNIT_TIMEZONE_INVALID,
   createBusinessUnitSettingsSchema,
   type BusinessUnitSettingsFormInput,
   type BusinessUnitSettingsFormData,
@@ -34,7 +36,8 @@ export function BusinessUnitSettingsForm({ initialData }: BusinessUnitSettingsFo
   const t = useTranslations("adminSettings.businessUnitForm");
   const commonT = useTranslations("adminSettings.common");
   const updateSettings = useUpdateSettings("business_unit");
-  const schema = createBusinessUnitSettingsSchema();
+  const timezoneError = t("timezoneInvalid");
+  const schema = createBusinessUnitSettingsSchema(timezoneError);
   const daysOfWeek = [
     { id: "mon", label: t("monday") },
     { id: "tue", label: t("tuesday") },
@@ -73,6 +76,14 @@ export function BusinessUnitSettingsForm({ initialData }: BusinessUnitSettingsFo
       await updateSettings.mutateAsync(data);
       toast.success(t("saveSuccess"));
     } catch (error) {
+      if (getApiErrorCode(error, [BUSINESS_UNIT_TIMEZONE_INVALID])) {
+        form.setError(
+          "timezone",
+          { type: "server", message: timezoneError },
+          { shouldFocus: true }
+        );
+        return;
+      }
       console.error("Error updating business unit settings:", error);
       toast.error(error instanceof Error ? error.message : t("saveError"));
     }

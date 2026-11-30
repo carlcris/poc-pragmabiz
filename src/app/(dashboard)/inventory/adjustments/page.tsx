@@ -1,6 +1,7 @@
 "use client";
 
 import { getStockAdjustmentSaveErrorMessage } from "@/lib/stock-adjustments/save-error-message";
+import { getNewBatchDateFields } from "@/lib/stock-adjustments/new-batch-date-fields";
 import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { useLocale, useTranslations } from "next-intl";
@@ -239,12 +240,7 @@ export default function StockAdjustmentsPage() {
       itemBatchLocationId: item.itemBatchLocationId,
       itemBatchId: item.itemBatchId,
       batchCode: item.batchCode,
-      ...(!item.itemBatchLocationId && !item.itemBatchId
-        ? {
-            batchReceivedDate: item.batchReceivedAt,
-            batchExpirationDate: item.batchExpirationDate || null,
-          }
-        : {}),
+      ...getNewBatchDateFields(item),
       enteredQty: item.enteredQty!,
       enteredUnitOptionId: item.enteredUnitOptionId ?? null,
       currentQty: item.currentQty,

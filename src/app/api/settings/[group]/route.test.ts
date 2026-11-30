@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   permission: vi.fn(),
   context: vi.fn(),
   from: vi.fn(),
+  rpc: vi.fn(),
   operations: [] as unknown[][],
   companyResult: {
     data: { document_code_digits: 9, warehouse_location_code_digits: 2 },
@@ -47,9 +48,9 @@ function query(table: string) {
   return builder;
 }
 
-const context = () => ({ params: Promise.resolve({ group: "company" }) });
-const request = (body: unknown) =>
-  new NextRequest("http://localhost/api/settings/company", {
+const context = (group = "company") => ({ params: Promise.resolve({ group }) });
+const request = (body: unknown, group = "company") =>
+  new NextRequest(`http://localhost/api/settings/${group}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -60,8 +61,67 @@ beforeEach(() => {
   mocks.operations = [];
   mocks.companyResult.error = null;
   mocks.from.mockImplementation(query);
+  mocks.rpc.mockImplementation((name: string, args?: { p_settings: unknown }) =>
+    Promise.resolve({
+      data: name === "get_current_business_unit_id" ? "business-unit" : args?.p_settings,
+      error: null,
+    })
+  );
   mocks.permission.mockResolvedValue(null);
-  mocks.context.mockResolvedValue({ supabase: { from: mocks.from }, userId: "actor" });
+  mocks.context.mockResolvedValue({
+    supabase: { from: mocks.from, rpc: mocks.rpc },
+    userId: "actor",
+  });
+});
+
+describe("business unit timezone settings", () => {
+  it.each(["Not/A_Timezone", "+08:00", "-0500", "x".repeat(101), null, 123, true])(
+    "rejects invalid submitted timezones before invoking settings RPCs %j",
+    async (timezone) => {
+      const response = await PUT(
+        request({ timezone, display_name: "Changed" }, "business_unit"),
+        context("business_unit")
+      );
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ code: "BUSINESS_UNIT_TIMEZONE_INVALID" });
+      expect(mocks.rpc).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ["Asia/Manila", "Asia/Manila"],
+    ["America/New_York", "America/New_York"],
+    ["UTC", "UTC"],
+    ["  Asia/Manila  ", "Asia/Manila"],
+    ["", ""],
+    ["   ", ""],
+  ])("saves a recognized or blank timezone %j", async (timezone, normalizedTimezone) => {
+    const response = await PUT(request({ timezone }, "business_unit"), context("business_unit"));
+
+    expect(response.status).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledWith("save_settings_group_transactionally", {
+      p_company_id: "company",
+      p_user_id: "actor",
+      p_business_unit_id: "business-unit",
+      p_group_key: "business_unit",
+      p_settings: { timezone: normalizedTimezone },
+    });
+    expect(await response.json()).toEqual({ data: { timezone: normalizedTimezone } });
+  });
+
+  it("preserves an omitted timezone in partial settings updates", async () => {
+    const response = await PUT(
+      request({ manager_name: "Manager" }, "business_unit"),
+      context("business_unit")
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledWith(
+      "save_settings_group_transactionally",
+      expect.objectContaining({ p_settings: { manager_name: "Manager" } })
+    );
+  });
 });
 
 describe("company generated code padding settings", () => {

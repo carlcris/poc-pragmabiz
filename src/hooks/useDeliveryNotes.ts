@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { deliveryNotesApi } from "@/lib/api/delivery-notes";
 import {
   DELIVERY_NOTE_ALLOCATION_AVAILABILITY_QUERY_KEY,
@@ -13,10 +13,17 @@ import {
   ITEMS_STOCK_QUERY_KEY,
   PICK_LISTS_QUERY_KEY,
   REORDER_ALERTS_QUERY_KEY,
+  REORDER_STATISTICS_QUERY_KEY,
+  REORDER_STOCK_LEVELS_QUERY_KEY,
+  REORDER_SUGGESTIONS_QUERY_KEY,
   STOCK_ADJUSTMENT_BATCH_LOCATIONS_QUERY_KEY,
   STOCK_AGING_REPORT_QUERY_KEY,
   STOCK_BALANCES_QUERY_KEY,
+  STOCK_LEDGER_QUERY_KEY,
+  STOCK_MOVEMENT_REPORT_QUERY_KEY,
   STOCK_REQUESTS_QUERY_KEY,
+  STOCK_TRANSACTIONS_QUERY_KEY,
+  PRODUCT_MOVEMENT_REPORT_QUERY_KEY,
   WAREHOUSE_DASHBOARD_QUERY_KEY,
 } from "@/hooks/queryKeys";
 import { useInventoryRealtimeInvalidation } from "@/hooks/useInventoryRealtimeInvalidation";
@@ -26,6 +33,7 @@ import type {
   AdjustDispatchedDeliveryNoteItemPayload,
   CreateDeliveryNotePayload,
   DeliveryNoteListParams,
+  DeliveryNote,
   DispatchDeliveryNotePayload,
   MarkDispatchReadyPayload,
   DeliveryNoteFulfillmentMode,
@@ -51,6 +59,151 @@ const DELIVERY_NOTE_VOID_QUERY_FAMILIES = new Set([
   STOCK_AGING_REPORT_QUERY_KEY,
   EXPIRED_BATCHES_REPORT_QUERY_KEY,
 ]);
+
+const DELIVERY_NOTE_RECEIVE_QUERY_FAMILIES = new Set([
+  DELIVERY_NOTES_QUERY_KEY,
+  INVENTORY_RESERVATIONS_QUERY_KEY,
+  EXPIRED_BATCHES_REPORT_QUERY_KEY,
+  STOCK_TRANSACTIONS_QUERY_KEY,
+  STOCK_BALANCES_QUERY_KEY,
+]);
+
+const TRANSFER_RECEIVE_QUERY_FAMILIES = new Set([
+  STOCK_REQUESTS_QUERY_KEY,
+  ITEMS_STATS_QUERY_KEY,
+  ITEMS_STOCK_QUERY_KEY,
+  REORDER_ALERTS_QUERY_KEY,
+  REORDER_STATISTICS_QUERY_KEY,
+  REORDER_SUGGESTIONS_QUERY_KEY,
+  REORDER_STOCK_LEVELS_QUERY_KEY,
+  INVENTORY_REPORT_QUERY_KEY,
+  ITEM_LOCATION_BATCH_REPORT_QUERY_KEY,
+  STOCK_AGING_REPORT_QUERY_KEY,
+  STOCK_MOVEMENT_REPORT_QUERY_KEY,
+  PRODUCT_MOVEMENT_REPORT_QUERY_KEY,
+  STOCK_LEDGER_QUERY_KEY,
+  "stock-valuation-report",
+]);
+
+type ReceiptInventoryScope =
+  | { kind: "receipt"; fulfillmentMode?: DeliveryNoteFulfillmentMode }
+  | { kind: "exception"; exceptionId: string }
+  | { kind: "overage"; lineId: string };
+
+function invalidateDeliveryNoteReceipt(
+  queryClient: QueryClient,
+  note: DeliveryNote | null,
+  receipt: ReceiptInventoryScope = { kind: "receipt" }
+) {
+  const lines = note?.delivery_note_items;
+  const reviewedLine =
+    receipt.kind === "overage" ? lines?.find((item) => item.id === receipt.lineId) : undefined;
+  const reviewedException =
+    receipt.kind === "exception"
+      ? note?.delivery_note_receiving_exceptions?.find((item) => item.id === receipt.exceptionId)
+      : undefined;
+  const items = receipt.kind === "receipt" ? lines : reviewedLine ? [reviewedLine] : undefined;
+  // Unexpected items are separate receipt records and may be absent from normal delivery lines.
+  const itemIds = reviewedException
+    ? new Set([reviewedException.item_id])
+    : items && new Set(items.map((item) => item.item_id));
+  const warehouseIds = new Set(
+    [
+      note?.requesting_warehouse_id,
+      note?.fulfilling_warehouse_id,
+      ...(items ?? []).flatMap((item) => [
+        item.requesting_warehouse_id,
+        item.fulfilling_warehouse_id,
+      ]),
+    ].filter(Boolean)
+  );
+  const businessUnitIds = new Set([
+    note?.requesting_business_unit_id,
+    note?.fulfilling_business_unit_id,
+  ]);
+  const affectsItem = (scope: unknown) =>
+    typeof scope === "string" && (!itemIds || itemIds.has(scope));
+  const affectsWarehouse = (scope: unknown) =>
+    typeof scope === "string" && (warehouseIds.size === 0 || warehouseIds.has(scope));
+  const affectsBusinessUnit = (scope: unknown) =>
+    !note || scope == null || (typeof scope === "string" && businessUnitIds.has(scope));
+  const matchesWarehouseFilter = (scope: unknown) =>
+    !scope ||
+    typeof scope !== "object" ||
+    !("warehouseId" in scope) ||
+    !scope.warehouseId ||
+    affectsWarehouse(scope.warehouseId);
+
+  return queryClient.invalidateQueries({
+    predicate: ({ queryKey }) => {
+      const [family, scope, subresource, filter, warehouseId] = queryKey;
+      if (typeof family !== "string") return false;
+      if (DELIVERY_NOTE_RECEIVE_QUERY_FAMILIES.has(family)) return true;
+      if (
+        receipt.kind === "receipt" &&
+        receipt.fulfillmentMode === "customer_pickup_from_warehouse"
+      )
+        return false;
+
+      switch (family) {
+        case ITEM_LOCATIONS_QUERY_KEY:
+          if (scope === "warehouse_locations") {
+            return affectsWarehouse(subresource) && affectsItem(queryKey[12]);
+          }
+          if (!affectsItem(scope)) return false;
+          if (subresource === "floor") return affectsBusinessUnit(filter);
+          if (!affectsBusinessUnit(subresource)) return false;
+          return filter === "tree" ||
+            filter === "node" ||
+            filter === "hierarchy" ||
+            filter === "move-batches"
+            ? affectsWarehouse(warehouseId)
+            : true;
+        case ITEMS_QUERY_KEY:
+          if (scope === "inventory") {
+            return affectsBusinessUnit(subresource) && matchesWarehouseFilter(filter);
+          }
+          if (scope && typeof scope === "object" && "includeStock" in scope) {
+            return scope.includeStock === true && matchesWarehouseFilter(scope);
+          }
+          return (
+            affectsItem(scope) &&
+            (subresource === undefined ||
+              (subresource === "batches" && matchesWarehouseFilter(filter)))
+          );
+        case "warehouse-locations":
+          return (
+            affectsWarehouse(scope) &&
+            (typeof subresource === "number" ||
+              subresource === "children" ||
+              subresource === "detail" ||
+              subresource === "hierarchy")
+          );
+        case "warehouses":
+          return (
+            affectsBusinessUnit(scope) &&
+            (subresource === "list" || (subresource === "detail" && affectsWarehouse(filter)))
+          );
+        case STOCK_ADJUSTMENT_BATCH_LOCATIONS_QUERY_KEY:
+          // New codes are checked at warehouse level; existing batch options are item-specific.
+          return affectsWarehouse(subresource) && (queryKey[5] === "new" || affectsItem(scope));
+        case "lookups":
+          return (
+            (scope === "stock-request-batches" &&
+              affectsBusinessUnit(subresource) &&
+              affectsItem(filter)) ||
+            (scope === "warehouse_locations" && affectsWarehouse(subresource))
+          );
+        case WAREHOUSE_DASHBOARD_QUERY_KEY:
+          return affectsBusinessUnit(scope === "operations-overview" ? subresource : scope);
+        case "purchasing-dashboard":
+          return scope === "warehouseCapacity" && matchesWarehouseFilter(subresource);
+        default:
+          return TRANSFER_RECEIVE_QUERY_FAMILIES.has(family);
+      }
+    },
+  });
+}
 
 export function useDeliveryNotes(params?: string | DeliveryNoteListParams) {
   useInventoryRealtimeInvalidation([DELIVERY_NOTES_QUERY_KEY, PICK_LISTS_QUERY_KEY]);
@@ -212,13 +365,8 @@ export function useReceiveDeliveryNote() {
       fulfillmentMode === "customer_pickup_from_warehouse"
         ? deliveryNotesApi.receiveDirectPickup(id, data)
         : deliveryNotesApi.receive(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: ["stock-transactions"] });
-      queryClient.invalidateQueries({ queryKey: ["stock-balances"] });
-    },
+    onSuccess: (note, { fulfillmentMode }) =>
+      invalidateDeliveryNoteReceipt(queryClient, note, { kind: "receipt", fulfillmentMode }),
   });
 }
 
@@ -267,14 +415,7 @@ export function useSubmitDeliveryNoteReceiving() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data?: SubmitDeliveryNoteReceivingPayload }) =>
       deliveryNotesApi.submitReceiving(id, data),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY, variables.id] });
-      queryClient.invalidateQueries({ queryKey: ["stock-transactions"] });
-      queryClient.invalidateQueries({ queryKey: ["stock-balances"] });
-      queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: [STOCK_REQUESTS_QUERY_KEY] });
-    },
+    onSuccess: (note) => invalidateDeliveryNoteReceipt(queryClient, note),
   });
 }
 
@@ -291,13 +432,8 @@ export function useAcceptDeliveryNoteReceivingException() {
       exceptionId: string;
       notes?: string | null;
     }) => deliveryNotesApi.acceptReceivingException(id, exceptionId, { notes }),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY, variables.id] });
-      queryClient.invalidateQueries({ queryKey: ["stock-transactions"] });
-      queryClient.invalidateQueries({ queryKey: ["stock-balances"] });
-      queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
-    },
+    onSuccess: (note, { exceptionId }) =>
+      invalidateDeliveryNoteReceipt(queryClient, note, { kind: "exception", exceptionId }),
   });
 }
 
@@ -327,13 +463,8 @@ export function useAcceptDeliveryNoteReceivingOverage() {
   return useMutation({
     mutationFn: ({ id, itemId, notes }: { id: string; itemId: string; notes?: string | null }) =>
       deliveryNotesApi.acceptReceivingOverage(id, itemId, { notes }),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY, variables.id] });
-      queryClient.invalidateQueries({ queryKey: ["stock-transactions"] });
-      queryClient.invalidateQueries({ queryKey: ["stock-balances"] });
-      queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
-    },
+    onSuccess: (note, { itemId }) =>
+      invalidateDeliveryNoteReceipt(queryClient, note, { kind: "overage", lineId: itemId }),
   });
 }
 

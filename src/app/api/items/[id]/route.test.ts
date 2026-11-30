@@ -44,6 +44,7 @@ const box = {
 const tableQuery = (data: unknown, error: unknown = null) => {
   const query = Object.assign(Promise.resolve({ data, error }), {
     select: vi.fn(),
+    returns: vi.fn(),
     eq: vi.fn(),
     is: vi.fn(),
     lte: vi.fn(),
@@ -55,6 +56,7 @@ const tableQuery = (data: unknown, error: unknown = null) => {
   });
   for (const method of [
     "select",
+    "returns",
     "eq",
     "is",
     "lte",
@@ -69,7 +71,17 @@ const tableQuery = (data: unknown, error: unknown = null) => {
   return query;
 };
 
-const mockDetailQueries = (unitOptions: ReturnType<typeof tableQuery>) => {
+const mockDetailQueries = (
+  unitOptions: ReturnType<typeof tableQuery>,
+  category: {
+    id: string;
+    company_id: string;
+    name: string;
+    deleted_at: string | null;
+    expiration_duration: number | null;
+    expiration_unit: string | null;
+  } | null = null
+) => {
   const tables = {
     items: tableQuery({
       id: itemId,
@@ -79,6 +91,7 @@ const mockDetailQueries = (unitOptions: ReturnType<typeof tableQuery>) => {
       unit_of_measure: { code: "PCS" },
       purchase_price: 25,
       sales_price: 50,
+      item_category: category,
     }),
     item_unit_options: unitOptions,
     settings: tableQuery(null),
@@ -141,6 +154,48 @@ it("preserves the nomination in the item update response", async () => {
   expect(await response.json()).toMatchObject({
     data: { inventoryPreviewUnit: { displayLabel: "BOX(144)", qtyPerUnit: 144 } },
   });
+});
+
+it.each([
+  { expiration_duration: 1, expiration_unit: "years" },
+  { expiration_duration: null, expiration_unit: null },
+])("includes category expiration metadata without exposing pricing %j", async (settings) => {
+  const items = mockDetailQueries(tableQuery([]), {
+    id: "category",
+    company_id: companyId,
+    name: "Molding",
+    deleted_at: null,
+    ...settings,
+  });
+  const response = await request();
+  expect(response.status).toBe(200);
+  expect((await response.json()).data).toMatchObject({
+    category: "Molding",
+    categoryExpiration: {
+      categoryId: "category",
+      expirationDuration: settings.expiration_duration,
+      expirationUnit: settings.expiration_unit,
+    },
+    purchasePrice: null,
+    listPrice: null,
+  });
+  const projection = items.select.mock.calls[0]?.[0];
+  expect(projection).toContain("expiration_duration, expiration_unit");
+  expect(projection).not.toContain("*");
+});
+
+it.each([
+  { company_id: "other-company", deleted_at: null },
+  { company_id: companyId, deleted_at: "2026-11-27T00:00:00Z" },
+])("does not provide defaults from deleted or unrelated categories %j", async (categoryScope) => {
+  mockDetailQueries(tableQuery([]), {
+    id: "category",
+    name: "Molding",
+    expiration_duration: 1,
+    expiration_unit: "years",
+    ...categoryScope,
+  });
+  expect((await (await request()).json()).data.categoryExpiration).toBeNull();
 });
 
 it("logs a failed unit option read without returning database details", async () => {

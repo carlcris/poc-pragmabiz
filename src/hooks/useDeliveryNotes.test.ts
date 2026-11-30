@@ -1,13 +1,33 @@
 import { QueryClient, QueryObserver, type MutationObserverOptions } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { DeliveryNote } from "@/types/delivery-note";
-import { useVoidDeliveryNote } from "./useDeliveryNotes";
+import type {
+  DeliveryNote,
+  ReceiveDeliveryNotePayload,
+  SubmitDeliveryNoteReceivingPayload,
+} from "@/types/delivery-note";
+import {
+  useAcceptDeliveryNoteReceivingException,
+  useAcceptDeliveryNoteReceivingOverage,
+  useReceiveDeliveryNote,
+  useSubmitDeliveryNoteReceiving,
+  useVoidDeliveryNote,
+} from "./useDeliveryNotes";
 
 type VoidInput = { id: string; reason?: string };
+type ReceiptInput = {
+  id: string;
+  data?: ReceiveDeliveryNotePayload | SubmitDeliveryNoteReceivingPayload;
+};
+type ReviewInput = { id: string; notes?: string } & ({ exceptionId: string } | { itemId: string });
+type MutationInput = VoidInput | ReceiptInput | ReviewInput;
 
 const state = vi.hoisted(() => ({
   client: null as QueryClient | null,
   voidNote: vi.fn(),
+  receive: vi.fn(),
+  submitReceiving: vi.fn(),
+  acceptException: vi.fn(),
+  acceptOverage: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-query", async (load) => {
@@ -15,13 +35,21 @@ vi.mock("@tanstack/react-query", async (load) => {
   return {
     ...reactQuery,
     useQueryClient: () => state.client,
-    useMutation: (options: MutationObserverOptions<DeliveryNote, Error, VoidInput>) => {
+    useMutation: (options: MutationObserverOptions<DeliveryNote, Error, MutationInput>) => {
       const observer = new reactQuery.MutationObserver(state.client!, options);
-      return { mutateAsync: (input: VoidInput) => observer.mutate(input) };
+      return { mutateAsync: (input: MutationInput) => observer.mutate(input) };
     },
   };
 });
-vi.mock("@/lib/api/delivery-notes", () => ({ deliveryNotesApi: { void: state.voidNote } }));
+vi.mock("@/lib/api/delivery-notes", () => ({
+  deliveryNotesApi: {
+    void: state.voidNote,
+    receive: state.receive,
+    submitReceiving: state.submitReceiving,
+    acceptReceivingException: state.acceptException,
+    acceptReceivingOverage: state.acceptOverage,
+  },
+}));
 vi.mock("@/hooks/useInventoryRealtimeInvalidation", () => ({
   useInventoryRealtimeInvalidation: vi.fn(),
 }));
@@ -31,6 +59,10 @@ beforeEach(() => {
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   state.voidNote.mockReset();
+  state.receive.mockReset();
+  state.submitReceiving.mockReset();
+  state.acceptException.mockReset();
+  state.acceptOverage.mockReset();
 });
 afterEach(() => state.client?.clear());
 
@@ -115,3 +147,146 @@ it("keeps location caches fresh when the void is rejected", async () => {
   expect(client.getQueryState(key)?.isInvalidated).toBe(false);
   expect(client.getQueryData(key)).toEqual({ qtyReserved: 4 });
 });
+
+it.each([
+  { surface: "desktop", useReceipt: useReceiveDeliveryNote, submit: state.receive },
+  { surface: "tablet", useReceipt: useSubmitDeliveryNoteReceiving, submit: state.submitReceiving },
+])(
+  "refreshes $surface receiving batches and ancestor stock without invalidating other items or warehouses",
+  async ({ useReceipt, submit }) => {
+    const client = state.client!;
+    const before = { qtyOnHand: 0, expirationDate: null };
+    const after = { qtyOnHand: 10, expirationDate: "2027-11-27" };
+    const active = [
+      ["item-locations", "item", "destination-bu", "dest-bin", 1],
+      ["item-locations", "item", "destination-bu", "tree", "destination", "root", 1],
+      ["warehouse-locations", "destination", "detail", "parent-rack"],
+      ["warehouse-locations", "line-destination", 1, 10, null, "", null],
+      ["warehouse-dashboard", "operations-overview", "destination-bu", 14, "Asia/Manila", "user"],
+      ["expired-batches-report", "destination-bu", {}],
+    ];
+    const inactive = [
+      ["item-locations", "item", "destination-bu", "warehouses", 2],
+      ["item-locations", "item", "destination-bu", "node", "destination", "dest-bin"],
+      ["item-locations", "item", "destination-bu", "hierarchy", "destination"],
+      ["warehouse-locations", "source", "children", "root", 1],
+      ["warehouse-locations", "destination", "children", "parent-rack", 1],
+      ["warehouse-locations", "line-destination", "hierarchy", "destination-bu"],
+      ["items", "item", "batches", { warehouseId: "destination" }],
+      ["items", "inventory", "destination-bu", {}],
+      ["stock-adjustment-batch-locations", "item", "destination", "bin", "", "existing"],
+      ["lookups", "stock-request-batches", "destination-bu", "item", "", 1],
+      ["item-location-batch-report", {}],
+    ];
+    const unrelated = [
+      ["item-locations", "unrelated-item", "destination-bu", "warehouses", 1],
+      ["item-locations", "item", "destination-bu", "node", "unrelated-warehouse", "bin"],
+      ["warehouse-locations", "unrelated-warehouse", "children", "root", 1],
+      ["warehouse-locations", "destination", "copy-preview", "rack"],
+      ["items", "item", "packages"],
+      ["items", { includeStock: false }],
+      ["items", "inventory", "unrelated-bu", {}],
+      ["warehouse-dashboard", "operations-overview", "unrelated-bu", 14, "Asia/Manila", "user"],
+      ["suppliers"],
+    ];
+    for (const key of [...active, ...inactive, ...unrelated]) client.setQueryData(key, before);
+
+    const observers = active.map((queryKey) => {
+      const queryFn = vi.fn().mockResolvedValue(after);
+      const observer = new QueryObserver(client, { queryKey, queryFn });
+      return { observer, queryFn, stop: observer.subscribe(() => {}) };
+    });
+    submit.mockResolvedValue({
+      id: "note",
+      status: "received",
+      requesting_business_unit_id: "destination-bu",
+      fulfilling_business_unit_id: "source-bu",
+      requesting_warehouse_id: "destination",
+      fulfilling_warehouse_id: "source",
+      delivery_note_items: [{ item_id: "item", requesting_warehouse_id: "line-destination" }],
+    });
+
+    try {
+      await useReceipt().mutateAsync({ id: "note" });
+      expect(submit).toHaveBeenCalledExactlyOnceWith("note", undefined);
+      for (const { observer, queryFn } of observers) {
+        expect(queryFn).toHaveBeenCalledTimes(1);
+        expect(observer.getCurrentResult().data).toEqual(after);
+      }
+      for (const key of inactive) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      for (const key of unrelated) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    } finally {
+      for (const { stop } of observers) stop();
+    }
+  }
+);
+
+it.each([
+  { kind: "exception", reviewedItem: "unexpected-item", warehouse: "destination" },
+  { kind: "overage", reviewedItem: "overage-item", warehouse: "overage-destination" },
+])(
+  "refreshes the $kind item and its destination without invalidating other receipt lines",
+  async ({ kind, reviewedItem, warehouse }) => {
+    const client = state.client!;
+    const before = { qtyOnHand: 0, expirationDate: null };
+    const after = { qtyOnHand: 2, expirationDate: "2027-11-27" };
+    const batchPage = ["item-locations", reviewedItem, "destination-bu", "bin", 1];
+    const inactive = [
+      ["items", reviewedItem, "batches", { warehouseId: warehouse }],
+      ["warehouse-locations", warehouse, "detail", "parent-rack"],
+      ["warehouse-locations", warehouse, "children", "root", 1],
+      ["expired-batches-report", "destination-bu", {}],
+    ];
+    const unrelated = [
+      ["item-locations", "normal-item", "destination-bu", "warehouses", 1],
+      ["items", "other-unexpected-item", "batches", { warehouseId: warehouse }],
+      ["warehouse-locations", "unrelated-warehouse", "detail", "bin"],
+    ];
+    for (const key of [batchPage, ...inactive, ...unrelated]) client.setQueryData(key, before);
+    const fetchPage = vi.fn().mockResolvedValue(after);
+    const observer = new QueryObserver(client, { queryKey: batchPage, queryFn: fetchPage });
+    const stop = observer.subscribe(() => {});
+    const note = {
+      id: "note",
+      status: "received",
+      requesting_business_unit_id: "destination-bu",
+      fulfilling_business_unit_id: "source-bu",
+      requesting_warehouse_id: "destination",
+      fulfilling_warehouse_id: "source",
+      delivery_note_items: [
+        { id: "normal-line", item_id: "normal-item" },
+        {
+          id: "overage-line",
+          item_id: "overage-item",
+          requesting_warehouse_id: "overage-destination",
+        },
+      ],
+      delivery_note_receiving_exceptions: [
+        { id: "other-exception", item_id: "other-unexpected-item", status: "pending_review" },
+        { id: "reviewed-exception", item_id: "unexpected-item", status: "accepted" },
+      ],
+    };
+
+    try {
+      if (kind === "exception") {
+        state.acceptException.mockResolvedValue(note);
+        await useAcceptDeliveryNoteReceivingException().mutateAsync({
+          id: "note",
+          exceptionId: "reviewed-exception",
+        });
+      } else {
+        state.acceptOverage.mockResolvedValue(note);
+        await useAcceptDeliveryNoteReceivingOverage().mutateAsync({
+          id: "note",
+          itemId: "overage-line",
+        });
+      }
+      expect(fetchPage).toHaveBeenCalledTimes(1);
+      expect(observer.getCurrentResult().data).toEqual(after);
+      for (const key of inactive) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      for (const key of unrelated) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    } finally {
+      stop();
+    }
+  }
+);

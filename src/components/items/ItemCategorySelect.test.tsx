@@ -23,8 +23,21 @@ type ComboboxProps = {
 
 const CATEGORY_PAGE_SIZE = 6;
 
-const page = (categories: ItemCategory[], pageNumber: number, total: number) => ({
-  data: categories,
+const page = (
+  categories: ItemCategory[],
+  pageNumber: number,
+  total: number
+): ItemCategoriesResponse => ({
+  data: categories.map((category) => ({
+    ...category,
+    code: category.id.toUpperCase(),
+    description: null,
+    isActive: true,
+    updatedAt: "2026-11-28T03:15:00Z",
+    updatedByName: null,
+    expirationDuration: null,
+    expirationUnit: null,
+  })),
   pagination: {
     page: pageNumber,
     limit: CATEGORY_PAGE_SIZE,
@@ -168,7 +181,7 @@ it("keeps the synthetic All Categories option first and outside paging", () => {
 it("reports the selected option by valueField and retains its label off-page", () => {
   render({ valueField: "name", value: "Alpha" });
   expect(combobox().getOptionValue({ id: "c1", name: "Alpha" })).toBe("Alpha");
-  expect(combobox().selectedOption).toEqual({ id: "c1", name: "Alpha" });
+  expect(combobox().selectedOption).toMatchObject({ id: "c1", name: "Alpha" });
 
   // A selection made on an earlier search is no longer in the fetched pages.
   state.pages = [page([{ id: "c9", name: "Zulu" }], 1, 18)];

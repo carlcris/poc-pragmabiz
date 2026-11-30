@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 import { getApiErrorCode } from "@/lib/api";
 import { resolveDeliveryNoteCounterparty } from "@/lib/delivery-notes/delivery-note-counterparty";
+import { getDeliveryNoteReceiveErrorMessage } from "@/lib/delivery-notes/receive-error-message";
 import {
   useAddDeliveryNoteItems,
   useAdjustDispatchedDeliveryNoteItem,
@@ -40,6 +41,7 @@ import { useBusinessUnitStore } from "@/stores/businessUnitStore";
 import { EmptyStatePanel } from "@/components/shared/EmptyStatePanel";
 import { MetricCard } from "@/components/shared/MetricCard";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -164,6 +166,16 @@ export default function DeliveryNoteDetailPage() {
   const [plateNumber, setPlateNumber] = useState("");
   const [dispatchNotes, setDispatchNotes] = useState("");
   const [receiveNotes, setReceiveNotes] = useState("");
+  const [receiveError, setReceiveError] = useState<{
+    deliveryNoteId: string;
+    message: string;
+  } | null>(null);
+  const [receivingReviewError, setReceivingReviewError] = useState<{
+    deliveryNoteId: string;
+    kind: "exception" | "overage";
+    lineId: string;
+    message: string;
+  } | null>(null);
   const [voidReason, setVoidReason] = useState("");
 
   const items = useMemo(() => dn?.delivery_note_items || [], [dn?.delivery_note_items]);
@@ -556,7 +568,8 @@ export default function DeliveryNoteDetailPage() {
   };
 
   const submitReceive = async () => {
-    if (!dn || !canConfirmReceive) return;
+    if (!dn || !canConfirmReceive || receiveMutation.isPending) return;
+    setReceiveError(null);
 
     const payload = {
       notes: receiveNotes.trim() || undefined,
@@ -574,28 +587,38 @@ export default function DeliveryNoteDetailPage() {
         fulfillmentMode: dn.fulfillment_mode || "transfer_to_store",
         data: payload,
       });
-      toast.success("Delivery note received");
+      toast.success(t("receiveSuccess"));
     } catch (error) {
-      toast.error(getMutationErrorMessage(error, "Failed to receive delivery note"));
+      setReceiveError({
+        deliveryNoteId: dn.id,
+        message: getDeliveryNoteReceiveErrorMessage(error, t),
+      });
     }
   };
 
   const acceptReceivingException = async (exceptionId: string) => {
-    if (!dn) return;
+    if (!dn || acceptExceptionMutation.isPending || rejectExceptionMutation.isPending) return;
+    setReceivingReviewError(null);
     try {
       await acceptExceptionMutation.mutateAsync({
         id: dn.id,
         exceptionId,
         notes: "Accepted from delivery note detail review",
       });
-      toast.success("Unexpected item accepted and posted to inventory");
+      toast.success(t("acceptUnexpectedItemSuccess"));
     } catch (error) {
-      toast.error(getMutationErrorMessage(error, "Failed to accept unexpected item"));
+      setReceivingReviewError({
+        deliveryNoteId: dn.id,
+        kind: "exception",
+        lineId: exceptionId,
+        message: getDeliveryNoteReceiveErrorMessage(error, t, "acceptUnexpectedItemFailed"),
+      });
     }
   };
 
   const rejectReceivingException = async (exceptionId: string) => {
-    if (!dn) return;
+    if (!dn || acceptExceptionMutation.isPending || rejectExceptionMutation.isPending) return;
+    setReceivingReviewError(null);
     try {
       await rejectExceptionMutation.mutateAsync({
         id: dn.id,
@@ -609,21 +632,28 @@ export default function DeliveryNoteDetailPage() {
   };
 
   const acceptReceivingOverage = async (itemId: string) => {
-    if (!dn) return;
+    if (!dn || acceptOverageMutation.isPending || rejectOverageMutation.isPending) return;
+    setReceivingReviewError(null);
     try {
       await acceptOverageMutation.mutateAsync({
         id: dn.id,
         itemId,
         notes: "Accepted from delivery note overage review",
       });
-      toast.success("Overage accepted and posted to inventory");
+      toast.success(t("acceptOverageSuccess"));
     } catch (error) {
-      toast.error(getMutationErrorMessage(error, "Failed to accept overage"));
+      setReceivingReviewError({
+        deliveryNoteId: dn.id,
+        kind: "overage",
+        lineId: itemId,
+        message: getDeliveryNoteReceiveErrorMessage(error, t, "acceptOverageFailed"),
+      });
     }
   };
 
   const rejectReceivingOverage = async (itemId: string) => {
-    if (!dn) return;
+    if (!dn || acceptOverageMutation.isPending || rejectOverageMutation.isPending) return;
+    setReceivingReviewError(null);
     try {
       await rejectOverageMutation.mutateAsync({
         id: dn.id,
@@ -1150,6 +1180,13 @@ export default function DeliveryNoteDetailPage() {
                 {pendingOverageItems.length === 1 ? "" : "s"} pending review.
               </div>
             )}
+            {receivingReviewError?.deliveryNoteId === dn.id &&
+              receivingReviewError.kind === "overage" &&
+              pendingOverageItems.some((item) => item.id === receivingReviewError.lineId) && (
+                <Alert variant="destructive">
+                  <AlertDescription>{receivingReviewError.message}</AlertDescription>
+                </Alert>
+              )}
 
             <div className="overflow-x-auto rounded-lg border">
               <Table>
@@ -1269,6 +1306,15 @@ export default function DeliveryNoteDetailPage() {
                 {pendingReceivingExceptions.length === 1 ? "" : "s"} pending review.
               </div>
             )}
+            {receivingReviewError?.deliveryNoteId === dn.id &&
+              receivingReviewError.kind === "exception" &&
+              pendingReceivingExceptions.some(
+                (item) => item.id === receivingReviewError.lineId
+              ) && (
+                <Alert variant="destructive">
+                  <AlertDescription>{receivingReviewError.message}</AlertDescription>
+                </Alert>
+              )}
 
             <div className="overflow-x-auto rounded-lg border">
               <Table>
@@ -1463,7 +1509,10 @@ export default function DeliveryNoteDetailPage() {
               <Textarea
                 placeholder={t("optionalNotes")}
                 value={receiveNotes}
-                onChange={(event) => setReceiveNotes(event.target.value)}
+                onChange={(event) => {
+                  setReceiveNotes(event.target.value);
+                  setReceiveError(null);
+                }}
                 rows={3}
               />
             </div>
@@ -1489,7 +1538,8 @@ export default function DeliveryNoteDetailPage() {
                         max={toNumber(item.dispatched_qty)}
                         step="0.01"
                         value={getReceivedQty(item.id, toNumber(item.dispatched_qty))}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          setReceiveError(null);
                           setReceivedQtyMap((prev) => ({
                             ...prev,
                             [item.id]: Math.max(
@@ -1499,22 +1549,29 @@ export default function DeliveryNoteDetailPage() {
                                 parseFloat(event.target.value) || 0
                               )
                             ),
-                          }))
-                        }
+                          }));
+                        }}
                       />
                     </div>
                   </div>
                 ))}
             </div>
-            {canConfirmReceive ? (
-              <Button
-                onClick={submitReceive}
-                disabled={receiveMutation.isPending}
-                className="w-full sm:w-auto"
-              >
-                {receiveMutation.isPending ? t("receiving") : t("confirmReceive")}
-              </Button>
-            ) : null}
+            {canConfirmReceive && (
+              <>
+                {receiveError?.deliveryNoteId === dn.id && (
+                  <Alert variant="destructive">
+                    <AlertDescription>{receiveError.message}</AlertDescription>
+                  </Alert>
+                )}
+                <Button
+                  onClick={submitReceive}
+                  disabled={receiveMutation.isPending}
+                  className="w-full sm:w-auto"
+                >
+                  {receiveMutation.isPending ? t("receiving") : t("confirmReceive")}
+                </Button>
+              </>
+            )}
           </CardContent>
         </Card>
       )}

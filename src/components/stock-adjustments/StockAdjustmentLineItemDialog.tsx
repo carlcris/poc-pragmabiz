@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { format } from "date-fns";
-import { getJisGlassExpirationDate } from "@/lib/stock-adjustments/jis-glass-expiration-date";
+import { getCategoryExpirationDate } from "@/lib/stock-adjustments/new-batch-date-fields";
 import {
   createStockAdjustmentLineItemSchema,
   type StockAdjustmentLineItemFormValues,
@@ -168,10 +168,10 @@ export function StockAdjustmentLineItemDialog({
 
   const receivedDate = form.watch("batchReceivedAt") || "";
   const expirationOverridden = form.watch("batchExpirationDateOverridden");
-  const defaultExpirationDate = getJisGlassExpirationDate(
-    selectedItemResponse?.data?.id === watchedItemId ? selectedItemResponse.data : null,
-    receivedDate
-  );
+  const defaultExpirationDate =
+    selectedItemResponse?.data.id === watchedItemId
+      ? getCategoryExpirationDate(selectedItemResponse.data.categoryExpiration, receivedDate)
+      : "";
 
   useEffect(() => {
     if (

@@ -1,4 +1,5 @@
 import type { InventoryPreviewUnit } from "./item-inventory";
+import type { ItemCategoryExpirationSettings } from "./item-category";
 
 export type ItemType = "raw_material" | "finished_good" | "asset" | "service";
 
@@ -95,6 +96,7 @@ export type ItemDetail = Omit<
   "purchasePrice" | "importCost" | "importCurrency" | "listPrice"
 > & {
   inventoryPreviewUnit: InventoryPreviewUnit | null;
+  categoryExpiration: (ItemCategoryExpirationSettings & { categoryId: string }) | null;
   purchasePrice: number | null;
   importCost: number | null;
   importCurrency: string | null;

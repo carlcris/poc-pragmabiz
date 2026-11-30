@@ -3162,6 +3162,8 @@ export type Database = {
           custom_fields: Json | null;
           deleted_at: string | null;
           description: string | null;
+          expiration_duration: number | null;
+          expiration_unit: string | null;
           id: string;
           is_active: boolean | null;
           name: string;
@@ -3178,6 +3180,8 @@ export type Database = {
           custom_fields?: Json | null;
           deleted_at?: string | null;
           description?: string | null;
+          expiration_duration?: number | null;
+          expiration_unit?: string | null;
           id?: string;
           is_active?: boolean | null;
           name: string;
@@ -3194,6 +3198,8 @@ export type Database = {
           custom_fields?: Json | null;
           deleted_at?: string | null;
           description?: string | null;
+          expiration_duration?: number | null;
+          expiration_unit?: string | null;
           id?: string;
           is_active?: boolean | null;
           name?: string;
@@ -11946,6 +11952,10 @@ export type Database = {
         };
         Returns: string;
       };
+      calculate_category_expiration_date: {
+        Args: { p_duration: number; p_received_date: string; p_unit: string };
+        Returns: string;
+      };
       calculate_sales_quotation_item: {
         Args: { p_item: Json };
         Returns: {
@@ -13548,6 +13558,21 @@ export type Database = {
         };
         Returns: undefined;
       };
+      post_delivery_note_receiving_batch: {
+        Args: {
+          p_batch_code: string;
+          p_company_id: string;
+          p_enforce_source_identity: boolean;
+          p_expiration_date: string;
+          p_item_id: string;
+          p_location_id: string;
+          p_quantity: number;
+          p_received_at: string;
+          p_user_id: string;
+          p_warehouse_id: string;
+        };
+        Returns: string;
+      };
       post_putaway_task: {
         Args: {
           p_batch_code: string;
@@ -13769,6 +13794,16 @@ export type Database = {
           p_transformation_order_id?: string;
           p_transformation_order_input_id?: string;
           p_uom_id: string;
+          p_warehouse_id: string;
+        };
+        Returns: string;
+      };
+      resolve_delivery_note_receiving_location: {
+        Args: {
+          p_company_id: string;
+          p_item_id: string;
+          p_location_id: string;
+          p_user_id: string;
           p_warehouse_id: string;
         };
         Returns: string;

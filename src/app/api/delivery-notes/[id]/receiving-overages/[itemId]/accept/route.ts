@@ -2,6 +2,10 @@ import { withActivityLogging } from "@/lib/activity-logging/route-activity-logge
 import { NextRequest, NextResponse } from "next/server";
 import { requireDeliveryNoteReceivingAccess } from "@/lib/delivery-notes/permissions";
 import {
+  DELIVERY_NOTE_RECEIVING_FORBIDDEN_ERROR,
+  getDeliveryNoteReceiveError,
+} from "@/lib/delivery-notes/receive-errors";
+import {
   fetchDeliveryNote,
   fetchDeliveryNoteHeader,
   getAuthContext,
@@ -15,16 +19,6 @@ type RouteContext = {
 type ReviewReceivingOverageBody = {
   notes?: string | null;
 };
-
-type RpcResult = {
-  error: { message?: string } | null;
-};
-
-type RpcClient = {
-  rpc: (fn: string, args: Record<string, unknown>) => Promise<RpcResult>;
-};
-
-const asRpcClient = (client: unknown): RpcClient => client as RpcClient;
 
 const userSafeReviewMessage = (message: string | undefined) => {
   const allowedMessages = new Set([
@@ -42,6 +36,9 @@ const userSafeReviewMessage = (message: string | undefined) => {
 async function POSTHandler(request: NextRequest, context: RouteContext) {
   try {
     const unauthorized = await requireDeliveryNoteReceivingAccess("edit");
+    if (unauthorized?.status === 403) {
+      return NextResponse.json(DELIVERY_NOTE_RECEIVING_FORBIDDEN_ERROR, { status: 403 });
+    }
     if (unauthorized) return unauthorized;
 
     const auth = await getAuthContext();
@@ -65,26 +62,36 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
     );
     if (!canReceive) {
       return NextResponse.json(
-        { error: "Only the receiving business unit can review receiving overages" },
+        {
+          error: "Only the receiving business unit can review receiving overages",
+          code: "DELIVERY_NOTE_RECEIVING_FORBIDDEN",
+        },
         { status: 403 }
       );
     }
 
-    const { error } = await asRpcClient(auth.supabase).rpc(
-      "accept_delivery_note_receiving_overage",
-      {
-        p_company_id: auth.companyId,
-        p_business_unit_id: auth.currentBusinessUnitId,
-        p_user_id: auth.userId,
-        p_dn_id: id,
-        p_dn_item_id: itemId,
-        p_notes: body.notes || null,
-      }
-    );
+    const { error } = await auth.supabase.rpc("accept_delivery_note_receiving_overage", {
+      p_company_id: auth.companyId,
+      p_business_unit_id: auth.currentBusinessUnitId,
+      p_user_id: auth.userId,
+      p_dn_id: id,
+      p_dn_item_id: itemId,
+      p_notes: body.notes || null,
+    });
 
     if (error) {
       console.error("Error accepting delivery note receiving overage:", error);
-      return NextResponse.json({ error: userSafeReviewMessage(error.message) }, { status: 400 });
+      const knownError = getDeliveryNoteReceiveError(error);
+      if (knownError) {
+        return NextResponse.json(
+          { error: knownError.error, code: knownError.code },
+          { status: knownError.status }
+        );
+      }
+      return NextResponse.json(
+        { error: userSafeReviewMessage(error.message) },
+        { status: error.code === "P0001" ? 400 : 500 }
+      );
     }
 
     const dn = await fetchDeliveryNote(

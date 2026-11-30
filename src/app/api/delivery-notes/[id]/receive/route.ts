@@ -3,6 +3,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { RESOURCES } from "@/constants/resources";
 import {
+  DELIVERY_NOTE_RECEIVING_FORBIDDEN_ERROR,
+  getDeliveryNoteReceiveError,
+} from "@/lib/delivery-notes/receive-errors";
+import {
   getWarehouseBusinessUnitMap,
   notifyBusinessUnits,
 } from "@/app/api/_lib/workflow-notifications";
@@ -32,6 +36,9 @@ type ReceiveBody = {
 async function POSTHandler(request: NextRequest, context: RouteContext) {
   try {
     const unauthorized = await requirePermission(RESOURCES.DELIVERY_NOTES, "edit");
+    if (unauthorized?.status === 403) {
+      return NextResponse.json(DELIVERY_NOTE_RECEIVING_FORBIDDEN_ERROR, { status: 403 });
+    }
     if (unauthorized) return unauthorized;
 
     const auth = await getAuthContext();
@@ -117,9 +124,16 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
 
     if (postingError) {
       console.error("Failed to receive delivery note:", postingError);
+      const knownError = getDeliveryNoteReceiveError(postingError);
+      if (knownError) {
+        return NextResponse.json(
+          { error: knownError.error, code: knownError.code },
+          { status: knownError.status }
+        );
+      }
       return NextResponse.json(
         { error: "The delivery note could not be received. Refresh and try again." },
-        { status: 400 }
+        { status: postingError.code === "P0001" ? 400 : 500 }
       );
     }
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { CheckCircle2, Loader2, PackageCheck, Printer } from "lucide-react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -26,7 +27,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { usePostPutawayTask, usePutawayTasks } from "@/hooks/usePutawayTasks";
+import { getApiErrorCode } from "@/lib/api";
 import { putawayTasksApi } from "@/lib/api/putaway-tasks";
+import { PUTAWAY_POST_ERROR_CODES } from "@/lib/putaway-post-errors";
 import { WarehouseSelect } from "@/components/warehouses/WarehouseSelect";
 import {
   WarehouseLocationSelect,
@@ -93,6 +96,7 @@ export default function PutawayStationPage() {
   const [labelCount, setLabelCount] = useState("1");
   const [isPrintingLabels, setIsPrintingLabels] = useState(false);
   const [printingTaskId, setPrintingTaskId] = useState<string | null>(null);
+  const [postError, setPostError] = useState<{ taskId: string; message: string } | null>(null);
 
   const { data, isLoading, isFetching } = usePutawayTasks({
     status: statusFilter,
@@ -120,6 +124,7 @@ export default function PutawayStationPage() {
     const selectedBaseQuantity =
       task.status === "completed" ? task.postedQuantity : task.pendingQuantity;
     const selectedItemQuantity = selectedBaseQuantity / task.sourceQtyPerUnit;
+    setPostError(null);
     setSelectedTask(task);
     setWarehouseId(task.warehouseId ?? "");
     setSelectedWarehouse(
@@ -180,7 +185,7 @@ export default function PutawayStationPage() {
   };
 
   const handlePost = async () => {
-    if (!selectedTask) return;
+    if (!selectedTask || postPutaway.isPending || isPrintingLabels) return;
 
     const parsedItemQuantity = Number(quantity);
     const parsedBaseQuantity = parsedItemQuantity * selectedTask.sourceQtyPerUnit;
@@ -198,6 +203,7 @@ export default function PutawayStationPage() {
       return;
     }
 
+    setPostError(null);
     let postResult: PostPutawayTaskResponse;
     try {
       postResult = await postPutaway.mutateAsync({
@@ -209,8 +215,21 @@ export default function PutawayStationPage() {
         },
       });
     } catch (error) {
-      console.error("Error posting putaway:", error);
-      toast.error(t("postPutawayError"));
+      let message: string;
+      switch (getApiErrorCode(error, PUTAWAY_POST_ERROR_CODES)) {
+        case "PUTAWAY_EXPIRATION_INVALID":
+          message = t("postExpirationInvalid");
+          break;
+        case "PUTAWAY_RECEIPT_UNAVAILABLE":
+          message = t("postReceiptUnavailable");
+          break;
+        case "PUTAWAY_TIMEZONE_INVALID":
+          message = t("postTimezoneInvalid");
+          break;
+        default:
+          message = t("postPutawayError");
+      }
+      setPostError({ taskId: selectedTask.id, message });
       return;
     }
 
@@ -609,6 +628,11 @@ export default function PutawayStationPage() {
                   ) : null}
                 </div>
 
+                {postError?.taskId === selectedTask.id && (
+                  <Alert variant="destructive">
+                    <AlertDescription>{postError.message}</AlertDescription>
+                  </Alert>
+                )}
                 <Button className="w-full" disabled={!canPost} onClick={handlePost}>
                   {postPutaway.isPending || isPrintingLabels ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />

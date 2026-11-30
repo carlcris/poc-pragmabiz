@@ -184,7 +184,6 @@ async function PATCHHandler(request: NextRequest, { params }: { params: Promise<
           p_business_unit_id: currentBusinessUnitId,
           p_user_id: userId,
           p_load_list_id: ll.id,
-          p_actual_arrival_date: new Date().toISOString().split("T")[0],
         }
       );
 

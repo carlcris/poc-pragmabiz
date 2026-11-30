@@ -285,6 +285,32 @@ When reviewing changes, explicitly check:
 - Dead code removal: obsolete code, unused imports, redundant migrations, stale helpers, and unreachable branches introduced or made obsolete by the change are removed.
 - Breaking changes and regressions: the change does not break existing workflows, API contracts, schema expectations, permissions, localization, pagination/filtering, or previously supported behavior unless explicitly requested and documented.
 
+### Review Findings Require UI Reproduction
+
+- Before reporting a candidate as a confirmed review finding, reproduce it in the running application
+  through a supported UI workflow. Use `browser_tester` with the affected role, permissions,
+  business unit, and representative data as applicable.
+- Record the page, actions, and expected and actual results in the finding. Use code inspection,
+  API calls, SQL, and automated tests to trace the cause and support the browser evidence.
+- If the behavior cannot be reached through the UI, cannot be reproduced, or cannot be verified
+  because the browser, account, or test data is unavailable, leave it out of confirmed findings and
+  inline comments. Record the specific verification gap in the review summary if it matters to scope.
+
+### Review Response Format
+
+- Use normal Markdown. Open with the number of reproduced findings, or state directly that no
+  actionable issues were reproduced. Present findings in severity order.
+- Give each finding a short heading that names the affected behavior. Add a priority label when it
+  helps convey impact. For feedback on a changed line, add one `::code-comment{...}` directive at the
+  narrowest relevant location. Explain the cause and suggested fix in that comment. Link the
+  applicable instruction at its supporting line when it materially informs the finding.
+- Give numbered steps that another person can follow in the running app. Include the actual page,
+  controls, inputs, and any required role, business unit, or test data. Follow the steps with the
+  expected behavior and the exact observed result. State how a persisted result was checked when
+  the UI action writes a value that the screen does not display.
+- Close with a short validation summary. Include the outcome of requested retests, checks run and
+  their results, material verification gaps and their reasons, and documentation status.
+
 ## Testing And Verification
 
 There is no formal test runner configured in `package.json` yet. When adding one, use Jest with `next/jest`, React Testing Library, and MSW. Until then, use the narrowest reliable post-flight command for the changed surface, such as `npm run lint`, `npm run build`, a targeted migration validation, or an existing ad-hoc script.
