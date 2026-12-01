@@ -991,8 +991,17 @@ multiple warehouse-specific delivery notes from one action.
   display and selection. No cancelled choice may acquire a lasting claim or save a pick.
 - On both mobile and tablet receiving, scan the new item-batch-only label twice. Each scan
   must add one unit without asking for a box ID; the stored scan reference is the full QR text.
-- Reject old 10-digit/location-specific labels and wrong item/batch QRs. Under rack-restricted
-  policy, do not offer other racks. Inactive sources and other-business-unit sources must be absent.
+- On mobile and tablet picking, scan an older printed JSON label containing valid `itemId` and
+  `batchNumber` plus its original `id`, `item`, `box`, `qty`, `date`, `location`, and
+  `batchLocationSku` fields. Confirm it resolves the same eligible sources as the new two-field
+  label, including after moving stock away from the label's original location. The old quantity
+  and location must not override current stock, pick quantity limits, or picking policy. On mobile,
+  re-scan the older label to confirm an exact-match pick; an alternative source still requires
+  button confirmation. Check that delivery-note receiving preserves its existing older-label
+  box, unit, and location handling.
+- Reject bare 10-digit location SKUs, malformed JSON, missing or invalid item/batch identities,
+  and wrong item/batch QRs. Under rack-restricted policy, do not offer other racks. Inactive
+  sources and other-business-unit sources must be absent.
 - Run `supabase/tests/item-batch-picking-sources.sql` against seeded local Supabase. It uses the
   authenticated role and rolls back fixtures; it covers source pagination, selection, stale stock,
   rack policy, an alternative-source confirmation, and a forced late failure proving rollback.

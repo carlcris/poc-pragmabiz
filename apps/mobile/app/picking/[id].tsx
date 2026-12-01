@@ -484,7 +484,7 @@ export default function PickingDetailScreen() {
         setManualEntryOpen(false);
         signalScanFeedback(source.isMismatch ? "mismatch" : "match");
       };
-      const qr = parseItemBatchQr(value);
+      const qr = parseItemBatchQr(value, { allowLegacyMetadata: true });
       if (!qr) {
         rejectScan(tPickDetail("itemBatchQrRequired"));
         return;
@@ -643,7 +643,7 @@ export default function PickingDetailScreen() {
   const confirmFromRescan = (value: string) => {
     if (!verifiedItem || pendingConfirmationRef.current) return;
     const source = currentPickSource || defaultPickSource(verifiedItem);
-    const qr = parseItemBatchQr(value);
+    const qr = parseItemBatchQr(value, { allowLegacyMetadata: true });
 
     if (!qr || qr.itemId !== verifiedItem.itemId || qr.batchNumber !== source.batchCode) {
       rejectScan(tPickDetail("differentQr"));

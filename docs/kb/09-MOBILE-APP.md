@@ -136,9 +136,13 @@ apps/mobile/
   or the location is cleared. Incomplete click-sized mappings are rejected and must be redrawn by a
   warehouse administrator. When the source warehouse has no configured map, the viewer shows a
   dedicated non-retry map-not-configured state instead of treating it as a transient load failure
-- Picking accepts a strict JSON QR with exactly `itemId` and `batchNumber` (batch code). Manual
-  entry accepts the full QR contents. Old location-specific payloads, bare item codes, and 10-digit
-  location SKUs are not accepted. Replace old labels once when deploying this contract.
+- Picking accepts JSON QR labels containing a valid `itemId` and `batchNumber` (batch code),
+  including previously printed labels with additional box, quantity, date, or location metadata.
+  Picking uses only the item and batch identity; older location and stock SKU fields do not
+  override current source resolution. Manual entry accepts the full QR contents, and re-scanning
+  an older label can confirm an exact-match pick. New labels encode only `itemId` and `batchNumber`.
+  Existing JSON labels do not need replacement. Bare item codes and 10-digit location SKUs remain
+  unsupported. Delivery-note receiving retains its existing handling of older label metadata.
 - The server resolves current positive stock for that item and batch against unfinished pick-list
   lines, including their original batch received timestamp. It enforces the fulfilling business
   unit and the configured Batch only, Batch and warehouse, or Batch, warehouse, and rack policy.

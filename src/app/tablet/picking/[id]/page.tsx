@@ -198,7 +198,7 @@ export default function TabletPickingDetailPage() {
       toast.error(t("startBeforeScan"));
       return;
     }
-    const qr = parseItemBatchQr(code);
+    const qr = parseItemBatchQr(code, { allowLegacyMetadata: true });
     if (!qr) {
       toast.error(t("itemBatchQrRequired"));
       return;

@@ -1,14 +1,17 @@
 export type ItemBatchQr = { itemId: string; batchNumber: string };
 
-/** Strict item/batch identity; location and box-specific payloads are not accepted. */
-export const parseItemBatchQr = (raw: string): ItemBatchQr | null => {
+/** Picking can read older printed labels while leaving location and box fields out of the identity. */
+export const parseItemBatchQr = (
+  raw: string,
+  { allowLegacyMetadata = false }: { allowLegacyMetadata?: boolean } = {}
+): ItemBatchQr | null => {
   if (raw.length > 1000) return null;
   try {
     const value: unknown = JSON.parse(raw.trim());
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const fields = value as Record<string, unknown>;
     if (
-      Object.keys(fields).length !== 2 ||
+      (!allowLegacyMetadata && Object.keys(fields).length !== 2) ||
       typeof fields.itemId !== "string" ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
         fields.itemId
