@@ -9,6 +9,7 @@ import {
   WAREHOUSE_DASHBOARD_QUERY_KEY,
 } from "@/hooks/queryKeys";
 import { useInventoryRealtimeInvalidation } from "@/hooks/useInventoryRealtimeInvalidation";
+import { invalidateItemQuantityComposition } from "@/hooks/item-quantity-composition-cache";
 import type {
   CreatePickListPayload,
   PickList,
@@ -22,6 +23,16 @@ export { PICK_LISTS_QUERY_KEY };
 
 const getErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback;
+
+const invalidatePickListComposition = (queryClient: QueryClient, pickList: PickList) =>
+  invalidateItemQuantityComposition(queryClient, {
+    itemIds: pickList.pick_list_items?.map((item) => item.item_id),
+    businessUnitIds: [
+      pickList.delivery_notes?.fulfilling_business_unit_id ?? pickList.business_unit_id,
+    ],
+    warehouseIds: [pickList.delivery_notes?.fulfilling_warehouse_id],
+    quantityType: "available",
+  });
 
 const isPickListListResponse = (value: unknown): value is PickListListResponse =>
   !!value &&
@@ -94,7 +105,8 @@ export function useCreatePickList() {
 
   return useMutation({
     mutationFn: (data: CreatePickListPayload) => pickListsApi.create(data),
-    onSuccess: () => {
+    onSuccess: (pickList) => {
+      void invalidatePickListComposition(queryClient, pickList);
       queryClient.invalidateQueries({ queryKey: [PICK_LISTS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: ["delivery-notes"] });
       queryClient.invalidateQueries({ queryKey: [WAREHOUSE_DASHBOARD_QUERY_KEY] });
@@ -110,7 +122,10 @@ export function useUpdatePickListStatus() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: UpdatePickListStatusPayload }) =>
       pickListsApi.updateStatus(id, data),
-    onSuccess: (updated) => {
+    onSuccess: (updated, { data }) => {
+      if (data.status === "done" || data.status === "cancelled") {
+        void invalidatePickListComposition(queryClient, updated);
+      }
       syncPickListCaches(queryClient, updated);
       queryClient.invalidateQueries({ queryKey: [PICK_LISTS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY] });
@@ -132,6 +147,7 @@ export function useUpdatePickListItems() {
     mutationFn: ({ id, data }: { id: string; data: UpdatePickListItemsPayload }) =>
       pickListsApi.updateItems(id, data),
     onSuccess: (updated) => {
+      void invalidatePickListComposition(queryClient, updated);
       syncPickListCaches(queryClient, updated);
       queryClient.invalidateQueries({ queryKey: [PICK_LISTS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });

@@ -19,7 +19,7 @@ export function useInventoryItems({ enabled, ...filters }: InventoryItemsFilters
   const businessUnitId = useBusinessUnitStore((state) => state.currentBusinessUnit?.id);
   useRealtimeDomainInvalidation("stock", { enabled });
   return useQuery({
-    queryKey: [ITEMS_QUERY_KEY, "inventory", businessUnitId, filters],
+    queryKey: [ITEMS_QUERY_KEY, "inventory", businessUnitId, filters] as const,
     enabled,
     queryFn: () => {
       const params = new URLSearchParams({
@@ -34,7 +34,11 @@ export function useInventoryItems({ enabled, ...filters }: InventoryItemsFilters
       return apiClient.get<ItemInventoryResponse>(`/api/items?${params}`);
     },
     placeholderData: (previousData, previousQuery) =>
-      businessUnitId && previousQuery?.queryKey[2] === businessUnitId ? previousData : undefined,
+      businessUnitId &&
+      previousQuery?.queryKey[2] === businessUnitId &&
+      previousQuery.queryKey[3].warehouseId === filters.warehouseId
+        ? previousData
+        : undefined,
     staleTime: 30_000,
   });
 }

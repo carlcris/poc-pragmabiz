@@ -1,6 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { ITEM_LOCATIONS_QUERY_KEY } from "@/hooks/queryKeys";
+import {
+  ITEM_LOCATIONS_QUERY_KEY,
+  ITEMS_QUERY_KEY,
+  ITEM_QUANTITY_COMPOSITION_QUERY_KEY,
+} from "@/hooks/queryKeys";
 import { useUpdateItemBatchExpiration } from "./useUpdateItemBatchExpiration";
 const state = vi.hoisted(() => ({
   client: null as QueryClient | null,
@@ -26,11 +30,47 @@ it("refetches active batch views, stales other locations and adjustments, and pr
   const report = ["expired-batches-report", "bu", { groupBy: "item" }];
   const adjustment = ["stock-adjustments", "draft"];
   const unrelated = [ITEM_LOCATIONS_QUERY_KEY, "other-item"];
-  for (const key of [active, inactive, adjustment, unrelated, report])
+  const activeComposition = [
+    ITEMS_QUERY_KEY,
+    "item",
+    ITEM_QUANTITY_COMPOSITION_QUERY_KEY,
+    "bu",
+    { quantityType: "on_hand", page: 1 },
+  ];
+  const inactiveComposition = [
+    ITEMS_QUERY_KEY,
+    "item",
+    ITEM_QUANTITY_COMPOSITION_QUERY_KEY,
+    "bu",
+    { quantityType: "available", warehouseId: "warehouse-b", page: 2 },
+  ];
+  const unrelatedComposition = [
+    ITEMS_QUERY_KEY,
+    "other-item",
+    ITEM_QUANTITY_COMPOSITION_QUERY_KEY,
+    "bu",
+    { quantityType: "on_hand", page: 1 },
+  ];
+  for (const key of [
+    active,
+    inactive,
+    adjustment,
+    unrelated,
+    report,
+    activeComposition,
+    inactiveComposition,
+    unrelatedComposition,
+  ])
     client.setQueryData(key, "old");
   const fetch = vi.fn(async () => "new");
   const observer = new QueryObserver(client, { queryKey: active, queryFn: fetch });
   const stop = observer.subscribe(() => {});
+  const fetchComposition = vi.fn(async () => "new expiration");
+  const compositionObserver = new QueryObserver(client, {
+    queryKey: activeComposition,
+    queryFn: fetchComposition,
+  });
+  const stopComposition = compositionObserver.subscribe(() => {});
   useUpdateItemBatchExpiration("item");
   await state.success!();
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -39,6 +79,11 @@ it("refetches active batch views, stales other locations and adjustments, and pr
   expect(client.getQueryState(adjustment)?.isInvalidated).toBe(true);
   expect(client.getQueryState(report)?.isInvalidated).toBe(true);
   expect(client.getQueryState(unrelated)?.isInvalidated).toBe(false);
+  expect(fetchComposition).toHaveBeenCalledTimes(1);
+  expect(client.getQueryData(activeComposition)).toBe("new expiration");
+  expect(client.getQueryState(inactiveComposition)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(unrelatedComposition)?.isInvalidated).toBe(false);
   stop();
+  stopComposition();
   client.clear();
 });

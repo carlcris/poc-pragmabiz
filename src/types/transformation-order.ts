@@ -186,6 +186,8 @@ export type TransformationOrderUomApi = {
 
 export type TransformationOrderInputApi = {
   id: string;
+  item_id: string;
+  warehouse_id: string;
   planned_quantity: number;
   consumed_quantity: number | null;
   unit_cost: number | null;
@@ -197,6 +199,8 @@ export type TransformationOrderInputApi = {
 
 export type TransformationOrderOutputApi = {
   id: string;
+  item_id: string;
+  warehouse_id: string;
   planned_quantity: number;
   produced_quantity: number | null;
   wasted_quantity: number | null;
@@ -212,6 +216,7 @@ export type TransformationOrderOutputApi = {
 
 export type TransformationOrderApi = {
   id: string;
+  source_warehouse_id: string;
   order_code: string;
   order_date: string;
   status: TransformationOrderStatus;
@@ -224,6 +229,16 @@ export type TransformationOrderApi = {
   source_warehouse?: TransformationOrderWarehouseApi | null;
   inputs?: TransformationOrderInputApi[] | null;
   outputs?: TransformationOrderOutputApi[] | null;
+};
+
+// Item-specific routes return business-unit scope, which the order list does not select.
+export type ScopedTransformationOrderApi = TransformationOrderApi & {
+  business_unit_id: string | null;
+};
+
+export type TransformationOrderDetailApi = ScopedTransformationOrderApi & {
+  inputs: TransformationOrderInputApi[];
+  outputs: TransformationOrderOutputApi[];
 };
 
 export type TransformationOrderListResponse = {

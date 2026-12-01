@@ -2,6 +2,7 @@ import { EXPIRED_BATCHES_REPORT_QUERY_KEY } from "@/hooks/queryKeys";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { warehousesApi } from "@/lib/api/warehouses";
 import { useBusinessUnitStore } from "@/stores/businessUnitStore";
+import { invalidateItemQuantityComposition } from "@/hooks/item-quantity-composition-cache";
 import type {
   CreateWarehouseRequest,
   UpdateWarehouseRequest,
@@ -61,6 +62,10 @@ export function useUpdateWarehouse() {
       warehousesApi.updateWarehouse(id, data),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
+      void invalidateItemQuantityComposition(queryClient, {
+        warehouseIds: [variables.id],
+        businessUnitIds: [currentBusinessUnitId],
+      });
       const scopeKey = [WAREHOUSES_QUERY_KEY, currentBusinessUnitId ?? null] as const;
       queryClient.invalidateQueries({ queryKey: scopeKey });
       queryClient.invalidateQueries({ queryKey: [...scopeKey, "detail", variables.id] });
@@ -73,8 +78,12 @@ export function useDeleteWarehouse() {
   const currentBusinessUnitId = useBusinessUnitStore((state) => state.currentBusinessUnit?.id);
   return useMutation({
     mutationFn: (id: string) => warehousesApi.deleteWarehouse(id),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
       queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
+      void invalidateItemQuantityComposition(queryClient, {
+        warehouseIds: [id],
+        businessUnitIds: [currentBusinessUnitId],
+      });
       queryClient.invalidateQueries({
         queryKey: [WAREHOUSES_QUERY_KEY, currentBusinessUnitId ?? null],
       });

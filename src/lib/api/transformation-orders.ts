@@ -1,6 +1,7 @@
 import { apiClient } from "@/lib/api";
 import type {
-  TransformationOrderApi,
+  ScopedTransformationOrderApi,
+  TransformationOrderDetailApi,
   TransformationOrderFilters,
   TransformationOrderListResponse,
   CreateTransformationOrderRequest,
@@ -32,15 +33,22 @@ export const transformationOrdersApi = {
   /**
    * Get single transformation order by ID
    */
-  async getById(id: string): Promise<{ data: TransformationOrderApi }> {
-    return apiClient.get<{ data: TransformationOrderApi }>(`/api/transformations/orders/${id}`);
+  async getById(id: string): Promise<{ data: TransformationOrderDetailApi }> {
+    return apiClient.get<{ data: TransformationOrderDetailApi }>(
+      `/api/transformations/orders/${id}`
+    );
   },
 
   /**
    * Create new transformation order from template
    */
-  async create(data: CreateTransformationOrderRequest): Promise<{ data: TransformationOrderApi }> {
-    return apiClient.post<{ data: TransformationOrderApi }>("/api/transformations/orders", data);
+  async create(
+    data: CreateTransformationOrderRequest
+  ): Promise<{ data: TransformationOrderDetailApi }> {
+    return apiClient.post<{ data: TransformationOrderDetailApi }>(
+      "/api/transformations/orders",
+      data
+    );
   },
 
   /**
@@ -49,8 +57,8 @@ export const transformationOrdersApi = {
   async update(
     id: string,
     data: UpdateTransformationOrderRequest
-  ): Promise<{ data: TransformationOrderApi }> {
-    return apiClient.patch<{ data: TransformationOrderApi }>(
+  ): Promise<{ data: ScopedTransformationOrderApi }> {
+    return apiClient.patch<{ data: ScopedTransformationOrderApi }>(
       `/api/transformations/orders/${id}`,
       data
     );
@@ -67,8 +75,8 @@ export const transformationOrdersApi = {
    * Prepare order (DRAFT → PREPARING)
    * Validates template and stock availability
    */
-  async prepare(id: string): Promise<{ data: TransformationOrderApi; message: string }> {
-    return apiClient.post<{ data: TransformationOrderApi; message: string }>(
+  async prepare(id: string): Promise<{ data: ScopedTransformationOrderApi; message: string }> {
+    return apiClient.post<{ data: ScopedTransformationOrderApi; message: string }>(
       `/api/transformations/orders/${id}/release`,
       {}
     );
@@ -79,7 +87,7 @@ export const transformationOrdersApi = {
    * Release order (DRAFT → PREPARING)
    * Validates template and stock availability
    */
-  async release(id: string): Promise<{ data: TransformationOrderApi; message: string }> {
+  async release(id: string): Promise<{ data: ScopedTransformationOrderApi; message: string }> {
     return this.prepare(id);
   },
 
@@ -91,12 +99,12 @@ export const transformationOrdersApi = {
     id: string,
     data: ExecuteTransformationOrderRequest
   ): Promise<{
-    data: TransformationOrderApi;
+    data: TransformationOrderDetailApi;
     message: string;
     stockTransactions?: { inputs: string[]; outputs: string[] };
   }> {
     return apiClient.post<{
-      data: TransformationOrderApi;
+      data: TransformationOrderDetailApi;
       message: string;
       stockTransactions?: { inputs: string[]; outputs: string[] };
     }>(`/api/transformations/orders/${id}/execute`, data);
@@ -105,8 +113,8 @@ export const transformationOrdersApi = {
   /**
    * Cancel order (DRAFT or PREPARING → CANCELLED)
    */
-  async cancel(id: string): Promise<{ data: TransformationOrderApi; message: string }> {
-    return apiClient.post<{ data: TransformationOrderApi; message: string }>(
+  async cancel(id: string): Promise<{ data: ScopedTransformationOrderApi; message: string }> {
+    return apiClient.post<{ data: ScopedTransformationOrderApi; message: string }>(
       `/api/transformations/orders/${id}/cancel`,
       {}
     );

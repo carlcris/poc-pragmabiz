@@ -36,11 +36,14 @@ it("formats a negative partial pack as zero rather than minus zero", () => {
   expect(en.formatEquivalent(-5, box)).toBe("0");
 });
 
-it("keeps whole-number base quantities on every row", () => {
-  expect(en.formatBase(1000.75)).toBe("1000");
+it("keeps whole-number base quantities on every row, grouped for the locale", () => {
+  expect(en.formatBase(1000.75)).toBe("1,000");
   expect(en.formatBase(0.5)).toBe("0");
+  expect(en.formatBase(-0.5)).toBe("0");
+  expect(en.formatBase(-40.9)).toBe("-40");
   expect(en.formatBase(100.5)).toBe("100");
-  expect(en.formatBase(1000)).toBe("1000");
+  expect(en.formatBase(38718)).toBe("38,718");
+  expect(createInventoryPreviewQuantityFormatter("de-DE").formatBase(38718.9)).toBe("38.718");
 });
 
 it("groups the equivalent using the active locale", () => {

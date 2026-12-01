@@ -56,11 +56,12 @@ it("keeps the inventory view inside existing mutation invalidation and retains p
   client.clear();
 });
 
-it("retains rows for pagination but clears them while another business unit loads", async () => {
+it("retains rows for pagination but clears quantities from the prior warehouse or business unit", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const useInventoryOptions = (page: number) =>
+  const useInventoryOptions = (page: number, warehouseId?: string) =>
     useInventoryItems({
       page,
+      warehouseId,
       limit: 10,
       enabled: true,
     }) as unknown as UseQueryOptions<ItemInventoryResponse>;
@@ -100,6 +101,19 @@ it("retains rows for pagination but clears them while another business unit load
   resolvePage(oldData);
   await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
 
+  let resolveWarehouse!: (data: ItemInventoryResponse) => void;
+  mocks.get.mockImplementationOnce(
+    () =>
+      new Promise<ItemInventoryResponse>((resolve) => {
+        resolveWarehouse = resolve;
+      })
+  );
+  observer.setOptions(useInventoryOptions(1, "warehouse"));
+  expect(observer.getCurrentResult().data).toBeUndefined();
+  const warehouseData = { ...oldData, data: [{ ...oldData.data[0], onHand: 50, available: 40 }] };
+  resolveWarehouse(warehouseData);
+  await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(warehouseData));
+
   mocks.businessUnitId = "other-unit";
   let resolveUnit!: (data: ItemInventoryResponse) => void;
   mocks.get.mockImplementationOnce(
@@ -108,7 +122,7 @@ it("retains rows for pagination but clears them while another business unit load
         resolveUnit = resolve;
       })
   );
-  observer.setOptions(useInventoryOptions(1));
+  observer.setOptions(useInventoryOptions(1, "warehouse"));
   expect(observer.getCurrentResult().data).toBeUndefined();
   expect(observer.getCurrentResult().isLoading).toBe(true);
   const newData = {

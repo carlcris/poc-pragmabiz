@@ -4,6 +4,7 @@ export const PICK_LISTS_QUERY_KEY = "pick-lists";
 export const WAREHOUSE_DASHBOARD_QUERY_KEY = "warehouse-dashboard";
 export const NOTIFICATIONS_QUERY_KEY = "notifications";
 export const ITEMS_QUERY_KEY = "items";
+export const ITEM_QUANTITY_COMPOSITION_QUERY_KEY = "quantity-composition";
 export const ITEM_PACKAGES_QUERY_KEY = "packages";
 export const ITEMS_STATS_QUERY_KEY = "items-stats";
 export const ITEMS_STOCK_QUERY_KEY = "items-stock";

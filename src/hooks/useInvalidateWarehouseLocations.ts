@@ -4,11 +4,15 @@ import {
   ITEM_LOCATION_BATCH_REPORT_QUERY_KEY,
   STOCK_AGING_REPORT_QUERY_KEY,
 } from "@/hooks/queryKeys";
+import { itemQuantityCompositionMatches } from "@/hooks/item-quantity-composition-cache";
 
 // A location edit can change descendant addresses and preferred names for many items.
 // Item summaries/searches and aging reports span warehouses, so invalidate their families.
 export function useInvalidateWarehouseLocations(warehouseId: string) {
   const queryClient = useQueryClient();
+  const matchesQuantityComposition = itemQuantityCompositionMatches({
+    warehouseIds: [warehouseId],
+  });
   return () =>
     queryClient.invalidateQueries({
       predicate: ({ queryKey }) => {
@@ -47,7 +51,7 @@ export function useInvalidateWarehouseLocations(warehouseId: string) {
               scope.warehouseId === warehouseId
             );
           default:
-            return false;
+            return matchesQuantityComposition(queryKey);
         }
       },
     });

@@ -31,6 +31,13 @@ it("refreshes loaded warehouse location quantities and marks inactive locations 
   const keys = [
     ["expired-batches-report", "bu", { groupBy: "batch" }],
     [
+      "items",
+      "item",
+      "quantity-composition",
+      "bu",
+      { warehouseId: "source-wh", quantityType: "on_hand", page: 1 },
+    ],
+    [
       ITEM_LOCATIONS_QUERY_KEY,
       "warehouse_locations",
       "source-wh",
@@ -78,6 +85,13 @@ it("refreshes loaded warehouse location quantities and marks inactive locations 
   // Other cached Move Stock batch pages: a completed move changes which batches
   // are eligible, so returning to them must not show stale rows.
   const inactiveBatchPages = [
+    [
+      "items",
+      "item",
+      "quantity-composition",
+      "bu",
+      { warehouseId: "destination-wh", quantityType: "available", page: 2 },
+    ],
     [ITEM_LOCATIONS_QUERY_KEY, "item", "bu", "move-batches", "source-wh", "bin1", 2],
     [ITEM_LOCATIONS_QUERY_KEY, "item", "bu", "move-batches", "source-wh", "bin1", 3],
     [

@@ -16,6 +16,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  invalidateTransformationQuantityComposition,
   useTransformationOrders,
   useDeleteTransformationOrder,
   TRANSFORMATION_ORDERS_QUERY_KEY,
@@ -166,10 +167,12 @@ export default function TransformationOrdersPage() {
     setIsProcessingAction(true);
     try {
       if (actionDialog.action === "prepare") {
-        await transformationOrdersApi.prepare(actionDialog.orderId);
+        const { data } = await transformationOrdersApi.prepare(actionDialog.orderId);
+        void invalidateTransformationQuantityComposition(queryClient, data, "reserve");
         toast.success(t("orderPrepared"));
       } else {
-        await transformationOrdersApi.cancel(actionDialog.orderId);
+        const { data } = await transformationOrdersApi.cancel(actionDialog.orderId);
+        void invalidateTransformationQuantityComposition(queryClient, data, "reserve");
         toast.success(t("orderCancelled"));
       }
 
@@ -238,7 +241,8 @@ export default function TransformationOrdersPage() {
         })),
       };
 
-      await transformationOrdersApi.execute(executeOrder.id, executeData);
+      const { data } = await transformationOrdersApi.execute(executeOrder.id, executeData);
+      void invalidateTransformationQuantityComposition(queryClient, data, "execute");
       toast.success(t("orderCompleted"));
       await queryClient.invalidateQueries({ queryKey: [TRANSFORMATION_ORDERS_QUERY_KEY] });
       setExecuteDialogOpen(false);

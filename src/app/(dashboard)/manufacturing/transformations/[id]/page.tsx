@@ -5,7 +5,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { ArrowLeft, PlayCircle, CheckCircle, XCircle } from "lucide-react";
 import Link from "next/link";
-import { useTransformationOrder } from "@/hooks/useTransformationOrders";
+import {
+  invalidateTransformationQuantityComposition,
+  useTransformationOrder,
+} from "@/hooks/useTransformationOrders";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -145,7 +148,8 @@ function TransformationOrderContent({ id }: { id: string }) {
           wasteReason: output.wasteReason || null,
         })),
       };
-      await transformationOrdersApi.execute(order.id, executeData);
+      const { data } = await transformationOrdersApi.execute(order.id, executeData);
+      void invalidateTransformationQuantityComposition(queryClient, data, "execute");
       await queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
       toast.success(t("orderCompleted"));
       setExecuteDialogOpen(false);
@@ -185,6 +189,7 @@ function TransformationOrderContent({ id }: { id: string }) {
           toast.success(t("orderCancelled"));
           break;
       }
+      void invalidateTransformationQuantityComposition(queryClient, order, "reserve");
       await queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
       refetch();
     } catch (error) {

@@ -6,8 +6,11 @@ import type {
   SalesOrderPaymentSummary,
   SalesOrderMutationErrorCode,
 } from "@/types/sales-order";
+import type { Tables } from "@/types/database.types";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
+
+export type SalesOrderConfirmation = Pick<Tables<"sales_orders">, "id" | "business_unit_id">;
 
 export class SalesOrderMutationError extends Error {
   readonly code: SalesOrderMutationErrorCode;
@@ -131,7 +134,7 @@ export const salesOrdersApi = {
     if (!response.ok) throw new Error("Failed to delete sales order");
   },
 
-  async confirmOrder(id: string, warehouseId: string): Promise<SalesOrder> {
+  async confirmOrder(id: string, warehouseId: string): Promise<SalesOrderConfirmation> {
     const response = await fetch(`${API_BASE_URL}/sales-orders/${id}/confirm`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

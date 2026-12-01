@@ -60,11 +60,17 @@ import {
   InventoryItemMobileListSkeleton,
 } from "@/components/items/InventoryItemMobileList";
 import { InventoryPreviewQuantity } from "@/components/items/InventoryPreviewQuantity";
+import { ItemQuantityCompositionDialog } from "@/components/items/ItemQuantityCompositionDialog";
+import {
+  ItemQuantityCompositionTrigger,
+  type OpenItemQuantityComposition,
+} from "@/components/items/ItemQuantityCompositionTrigger";
 import { createInventoryPreviewQuantityFormatter } from "@/lib/items/inventory-preview-quantity";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { RESOURCES } from "@/constants/resources";
 import type { ItemWithStock } from "@/app/api/items/route";
 import type { XlsxCellValue } from "@/lib/export/xlsx-workbook";
+import type { ItemQuantityType } from "@/types/item-quantity-composition";
 
 const ConfirmDialog = dynamic(
   () => import("@/components/shared/ConfirmDialog").then((mod) => mod.ConfirmDialog),
@@ -72,6 +78,16 @@ const ConfirmDialog = dynamic(
 );
 
 type ItemExportFormat = "csv" | "xlsx" | "pdf";
+type QuantityCompositionSelection = {
+  itemId: string;
+  itemName: string;
+  itemCode: string;
+  previewUnit: ItemInventoryRow["inventoryPreviewUnit"];
+  businessUnitId: string;
+  warehouseId: string | undefined;
+  quantityType: ItemQuantityType;
+  trigger: HTMLButtonElement;
+};
 
 function ItemsPageContent() {
   const t = useTranslations("itemsPage");
@@ -89,6 +105,8 @@ function ItemsPageContent() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [itemToDelete, setItemToDelete] = useState<ItemInventoryRow | null>(null);
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
+  const [quantityComposition, setQuantityComposition] =
+    useState<QuantityCompositionSelection | null>(null);
   // Phones get stacked rows and a Filters panel; md and up keep the table and inline filters.
   // The match is unknown in server HTML, so that first paint uses CSS-switched skeletons
   // instead of committing either layout and swapping after hydration.
@@ -153,6 +171,7 @@ function ItemsPageContent() {
   useEffect(() => {
     setWarehouseFilter("");
     setPage(1);
+    setQuantityComposition(null);
   }, [currentBusinessUnit?.id]);
 
   const isInitialLoading = isLoading || !areItemQueriesEnabled;
@@ -254,11 +273,16 @@ function ItemsPageContent() {
     Number(Boolean(warehouseFilter)) +
     Number(statusFilter !== "all");
 
+  const changeWarehouseFilter = (warehouseId: string) => {
+    setWarehouseFilter(warehouseId);
+    setPage(1);
+    setQuantityComposition(null);
+  };
+
   const clearFilters = () => {
     setCategoryFilter("all");
-    setWarehouseFilter("");
+    changeWarehouseFilter("");
     setStatusFilter("all");
-    setPage(1);
   };
 
   const handleCreateItem = () => {
@@ -267,6 +291,20 @@ function ItemsPageContent() {
 
   const handleViewItem = (itemId: string) => {
     router.push(`/inventory/items/${itemId}`);
+  };
+
+  const openQuantityComposition: OpenItemQuantityComposition = (item, quantityType, trigger) => {
+    if (!currentBusinessUnit?.id) return;
+    setQuantityComposition({
+      itemId: item.id,
+      itemName: item.name,
+      itemCode: item.code,
+      previewUnit: item.inventoryPreviewUnit,
+      businessUnitId: currentBusinessUnit.id,
+      warehouseId: warehouseFilter || undefined,
+      quantityType,
+      trigger,
+    });
   };
 
   const handleEditItem = (item: ItemInventoryRow) => {
@@ -507,10 +545,7 @@ function ItemsPageContent() {
   const warehouseFilterControl = (
     <WarehouseSelect
       value={warehouseFilter}
-      onValueChange={(value) => {
-        setWarehouseFilter(value);
-        setPage(1);
-      }}
+      onValueChange={changeWarehouseFilter}
       scope="current_business_unit"
       allowAll
       allOptionLabel={t("buInventory")}
@@ -827,6 +862,7 @@ function ItemsPageContent() {
               formatPreviewQuantity={formatPreviewQuantity}
               onEditItem={handleEditItem}
               onDeleteItem={handleDeleteItem}
+              onOpenQuantityComposition={openQuantityComposition}
               isDeletePending={deleteItem.isPending}
             />
           ) : (
@@ -883,10 +919,11 @@ function ItemsPageContent() {
                       </TableCell>
                       <TableCell>{item.category}</TableCell>
                       <TableCell className="text-right">
-                        <InventoryPreviewQuantity
-                          baseQuantity={item.onHand}
-                          previewUnit={item.inventoryPreviewUnit}
+                        <ItemQuantityCompositionTrigger
+                          item={item}
+                          quantityType="on_hand"
                           formatPreviewQuantity={formatPreviewQuantity}
+                          onOpen={openQuantityComposition}
                         />
                       </TableCell>
                       <TableCell className="text-right text-blue-700 dark:text-blue-400">
@@ -908,25 +945,19 @@ function ItemsPageContent() {
                           const availableValue = toNumber(item.available);
                           const reorderPointValue = toNumber(item.reorderPoint);
                           return (
-                            <InventoryPreviewQuantity
-                              baseQuantity={item.available}
-                              previewUnit={item.inventoryPreviewUnit}
+                            <ItemQuantityCompositionTrigger
+                              item={item}
+                              quantityType="available"
                               formatPreviewQuantity={formatPreviewQuantity}
-                            >
-                              {(available) => (
-                                <span
-                                  className={
-                                    availableValue <= 0
-                                      ? "text-red-600"
-                                      : availableValue <= reorderPointValue
-                                        ? "text-yellow-600"
-                                        : "text-green-600"
-                                  }
-                                >
-                                  {available}
-                                </span>
-                              )}
-                            </InventoryPreviewQuantity>
+                              onOpen={openQuantityComposition}
+                              quantityClassName={
+                                availableValue <= 0
+                                  ? "text-red-600"
+                                  : availableValue <= reorderPointValue
+                                    ? "text-yellow-600"
+                                    : "text-green-600"
+                              }
+                            />
                           );
                         })()}
                       </TableCell>
@@ -995,6 +1026,15 @@ function ItemsPageContent() {
           </div>
         )}
       </div>
+      {areItemQueriesEnabled &&
+        quantityComposition &&
+        quantityComposition.businessUnitId === currentBusinessUnit?.id && (
+          <ItemQuantityCompositionDialog
+            {...quantityComposition}
+            formatQuantity={formatPreviewQuantity}
+            onClose={() => setQuantityComposition(null)}
+          />
+        )}
       {deleteDialogOpen && (
         <ConfirmDialog
           open={deleteDialogOpen}

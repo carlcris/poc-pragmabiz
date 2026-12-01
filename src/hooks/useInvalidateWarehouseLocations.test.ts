@@ -4,6 +4,8 @@ import { useInvalidateWarehouseLocations } from "./useInvalidateWarehouseLocatio
 import {
   ITEM_LOCATIONS_QUERY_KEY,
   ITEM_LOCATION_BATCH_REPORT_QUERY_KEY,
+  ITEM_QUANTITY_COMPOSITION_QUERY_KEY,
+  ITEMS_QUERY_KEY,
   STOCK_AGING_REPORT_QUERY_KEY,
 } from "./queryKeys";
 
@@ -33,6 +35,20 @@ const affectedKeys: QueryKey[] = [
   [ITEM_LOCATIONS_QUERY_KEY, "item", "bu", "search", "Rack", 1],
   [ITEM_LOCATION_BATCH_REPORT_QUERY_KEY, { warehouseId: "warehouse", search: "Rack" }],
   [ITEM_LOCATION_BATCH_REPORT_QUERY_KEY, { page: 2 }],
+  [
+    ITEMS_QUERY_KEY,
+    "item",
+    ITEM_QUANTITY_COMPOSITION_QUERY_KEY,
+    "bu",
+    { warehouseId: "warehouse", quantityType: "on_hand", page: 1 },
+  ],
+  [
+    ITEMS_QUERY_KEY,
+    "item",
+    ITEM_QUANTITY_COMPOSITION_QUERY_KEY,
+    "bu",
+    { quantityType: "available", page: 2 },
+  ],
   [STOCK_AGING_REPORT_QUERY_KEY, { search: "Rack" }],
 ];
 it("marks inactive location views and location-bearing reports stale without fetching them", async () => {
@@ -91,6 +107,13 @@ it("leaves other warehouses and unrelated query families fresh without refetchin
     [ITEM_LOCATIONS_QUERY_KEY, "item", "bu", "node", "other", "bin"],
     ["lookups", "items"],
     ["items", "item"],
+    [
+      ITEMS_QUERY_KEY,
+      "item",
+      ITEM_QUANTITY_COMPOSITION_QUERY_KEY,
+      "bu",
+      { warehouseId: "other", quantityType: "on_hand", page: 1 },
+    ],
     ["inventory-report", {}],
   ];
   const queryFn = vi.fn();

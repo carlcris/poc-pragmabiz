@@ -1,15 +1,38 @@
 import { EXPIRED_BATCHES_REPORT_QUERY_KEY } from "@/hooks/queryKeys";
-import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  keepPreviousData,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { salesOrdersApi } from "@/lib/api/sales-orders";
+import { invalidateItemQuantityComposition } from "@/hooks/item-quantity-composition-cache";
 import type {
   CreateSalesOrderRequest,
+  SalesOrder,
   UpdateSalesOrderRequest,
   SalesOrderFilters,
 } from "@/types/sales-order";
+import type { ItemQuantityType } from "@/types/item-quantity-composition";
 import { toast } from "sonner";
 import { INVENTORY_RESERVATIONS_QUERY_KEY } from "@/hooks/queryKeys";
 
 const SALES_ORDERS_KEY = "sales-orders";
+
+const invalidateSalesOrderComposition = (
+  queryClient: QueryClient,
+  order: SalesOrder | undefined,
+  quantityType?: ItemQuantityType,
+  warehouseId?: string,
+  businessUnitId?: string | null
+) =>
+  invalidateItemQuantityComposition(queryClient, {
+    itemIds: order?.lineItems?.map((item) => item.itemId),
+    warehouseIds: [warehouseId, order?.fulfillingWarehouseId],
+    businessUnitIds: [businessUnitId],
+    quantityType,
+  });
 
 export function useSalesOrders(filters?: SalesOrderFilters) {
   return useQuery({
@@ -57,7 +80,12 @@ export function useDeleteSalesOrder() {
 
   return useMutation({
     mutationFn: (id: string) => salesOrdersApi.deleteSalesOrder(id),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
+      void invalidateSalesOrderComposition(
+        queryClient,
+        queryClient.getQueryData([SALES_ORDERS_KEY, id]),
+        "available"
+      );
       queryClient.invalidateQueries({ queryKey: [SALES_ORDERS_KEY] });
       queryClient.invalidateQueries({ queryKey: ["quotations"] });
       queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
@@ -76,7 +104,14 @@ export function useConfirmOrder() {
   return useMutation({
     mutationFn: ({ orderId, warehouseId }: { orderId: string; warehouseId: string }) =>
       salesOrdersApi.confirmOrder(orderId, warehouseId),
-    onSuccess: () => {
+    onSuccess: (confirmed, { orderId, warehouseId }) => {
+      void invalidateSalesOrderComposition(
+        queryClient,
+        queryClient.getQueryData([SALES_ORDERS_KEY, orderId]),
+        "available",
+        warehouseId,
+        confirmed.business_unit_id
+      );
       queryClient.invalidateQueries({ queryKey: [SALES_ORDERS_KEY] });
       queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
@@ -123,7 +158,12 @@ export function useCancelOrder() {
 
   return useMutation({
     mutationFn: (id: string) => salesOrdersApi.cancelOrder(id),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
+      void invalidateSalesOrderComposition(
+        queryClient,
+        queryClient.getQueryData([SALES_ORDERS_KEY, id]),
+        "available"
+      );
       queryClient.invalidateQueries({ queryKey: [SALES_ORDERS_KEY] });
       queryClient.invalidateQueries({ queryKey: ["quotations"] });
       queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
@@ -149,7 +189,13 @@ export function useConvertToInvoice() {
       warehouseId: string;
       locationId?: string;
     }) => salesOrdersApi.convertToInvoice(orderId, warehouseId, locationId),
-    onSuccess: () => {
+    onSuccess: (_, { orderId, warehouseId }) => {
+      void invalidateSalesOrderComposition(
+        queryClient,
+        queryClient.getQueryData([SALES_ORDERS_KEY, orderId]),
+        undefined,
+        warehouseId
+      );
       queryClient.invalidateQueries({ queryKey: [SALES_ORDERS_KEY] });
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
       queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });

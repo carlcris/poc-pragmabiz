@@ -115,6 +115,57 @@ every list that uses the shared pagination bar. From 768px the table keeps a min
 about four rows, so short screens scroll the page instead of hiding the table. Server-side
 filtering and bounded pagination are unchanged.
 
+**Quantity composition**:
+Click **On Hand** or **Available** in either inventory list layout to open a read-only breakdown
+for that item, current business unit, and selected warehouse filter. The header shows **Total On
+Hand** or **Total Available** for the entire filtered breakdown, leading with whole nominated preview
+packs (for example `268 BOX (144)`) and the base quantity below (`38,718 STICK`) when the item
+nominates one; otherwise, or below one pack, it shows the base quantity and unit. Rows are grouped by warehouse and location, with **Location /
+Batch**, **Qty (unit)**, **Received**, and **Expires** columns. Below the `sm` breakpoint the two date
+columns fold into labelled lines under the batch code (`Received Nov 26, 2026`,
+`Expires Dec 1, 2027 · In 8 Days`), and a missing date is left out instead of shown as a dash.
+The Qty column holds batch quantities only. Each warehouse band and location heading spans the full row and shows its full
+subtotal on the right as one labelled line, **Total** or **Subtotal**, including rows on
+other pages; a location holding a single row omits the subtotal because it would only repeat that
+row. When the item nominates a preview packaging, quantities lead with whole packs (for example
+`7 BOX (144)`) and show the base quantity and unit below (`1,143 STICK`), and subtotals read
+`Subtotal 23 BOX (144) · 3,314 STICK`; anything under one pack shows the base figure alone, and the
+column header is then **Qty**, otherwise **Qty (unit)**. When the breakdown has more than one page
+the footer says that subtotals include other pages. Each request loads 20 rows, with a server-enforced maximum of 50.
+
+Quantities use the same rule as the Inventory Items list: whole base units, grouped for the active
+locale, with any fractional part dropped rather than rounded, so the figure that was clicked matches
+the dialog total. Negative quantities use a true minus sign. Batches that expired show **Expired**
+(red), and batches expiring within 7 days or 30 days show **In N Days** in orange or amber below the
+date, matching the warehouse dashboard's expiring-batches tones.
+
+Group headings show the warehouse name and one full location address made from names, such as
+**Zone 1 / Rack A / Bin 1**, without warehouse or location codes or a repeated leaf name. Assigned
+locations without any names display **Unnamed Location**; stock without a location retains
+**Unassigned Location**. Batch identifiers remain in the Batch column.
+The response's `locationPath` contains this names-only hierarchy address, or `null` when no names
+are available.
+
+On Hand includes warehouse-bound pending putaway, shown separately without an invented batch or
+location. Available excludes pending putaway and deducts reservations; the Available dialog states
+the reconciliation as **On Hand − Reserved − Pending Putaway = Available** (the putaway term is
+omitted when zero). Batch rows show their reserved quantity under the available figure, and fully
+reserved batches remain visible at zero in muted text instead of disappearing. Warehouse stock without a
+batch and batches without a location appear under an unassigned location. Any reservation balance
+not assigned to a location is shown as a signed adjustment so the composition matches warehouse
+availability. Missing dates appear as unset. Inconsistent physical warehouse, batch, or location balances
+produce a reconciliation error instead of a misleading breakdown.
+
+`GET /api/items/[id]/quantity-composition` requires Items view permission and a selected business
+unit. It accepts `quantityType=on_hand|available`, optional `warehouseId`, and bounded `page`/`limit`
+parameters. The `get_item_quantity_composition` invoker RPC returns sorted rows, full-scope
+`summary.totalQuantity`, `summary.onHandQuantity`, `summary.reservedQuantity`,
+`summary.pendingPutawayQuantity`, and `summary.unitCode`, and pagination under the existing company
+and business-unit access rules. Each row carries `reservedQuantity` (batch rows only, otherwise
+`null`) plus `warehouseQuantity` and `locationQuantity`, the full-scope subtotals of its warehouse
+and location group computed before paging. Details load only when opened; closing or changing scope clears the
+selection. The inventory list payload does not include composition rows.
+
 ```typescript
 // Example: Item with multiple units
 Item: "Widget ABC"
@@ -905,9 +956,9 @@ The warehouse dashboard Operations Overview reads one read-only, `SECURITY INVOK
 - Open Work by Age (each queue capability): open pick lists, stock requests and in-transit/receiving load lists bucketed by local days since created: under 1, 1-3, 4-7, over 7. Creating a pick list refreshes the dashboard queues and age counts.
 - Expiring Soon (stock value capability): the soonest six stocked batches expiring from today through the next 90 days, plus counts of stocked batches already expired and expiring within 7 days. Expired batches are counted, not listed, so old expired stock cannot crowd out upcoming expiries. Uses `idx_item_batches_expiration_report`.
 - Slow-Moving Stock (stock value capability): items with stock on hand and no movement in the scope's warehouses for 90+ days, with the five oldest by last posting date. The last-movement lookup runs once per idle item on `idx_stock_trans_items_item_warehouse_date`, so its cost grows with idle stocked items. The client therefore does not subscribe to per-row stock or purchasing realtime events: the user's own mutations invalidate it through the dashboard query key, and other users' changes arrive through 5-minute polling and window-focus refetches.
-Active reorder alerts create realtime company-level notifications across all warehouses. Acknowledged and resolved reorder alerts do not create notifications, and stale reorder notification rows are removed by the alert sync.
-Seasonal policy list responses include the selected unit context and active item units for display: selected unit option, unit label, quantity per unit, generated base quantities, base unit label, and available unit options.
-RLS restricts seasonal item policy rows to the authenticated user's company.
+  Active reorder alerts create realtime company-level notifications across all warehouses. Acknowledged and resolved reorder alerts do not create notifications, and stale reorder notification rows are removed by the alert sync.
+  Seasonal policy list responses include the selected unit context and active item units for display: selected unit option, unit label, quantity per unit, generated base quantities, base unit label, and available unit options.
+  RLS restricts seasonal item policy rows to the authenticated user's company.
 
 #### reorder_alert_acknowledgments
 
@@ -1843,8 +1894,8 @@ Key inventory-related migrations:
 - `20260610101000_drop_items_cost_price.sql` - Remove stored cost price
 - `20260619100000_add_supplier_code_to_items.sql` - Optional supplier item code and item list search/display support
 - `20261127100000_item_category_expiration_duration.sql` - Category duration settings, transactional receipt expiration, and transfer expiration preservation
+- `20261201110000_item_quantity_composition.sql` - Paginated item quantity composition with full scoped totals, warehouse/location subtotals, and the Available reconciliation
 - Earlier migrations for items, warehouses, locations, transactions, adjustments, transfers
-
 
 Batch expiration editing: In **Inventory Items → Locations → Batches**, users with Items edit permission can choose **Edit Expiration**, enter a date or **Clear Date**, and **Save**. Cancel discards changes. The date belongs to the batch and applies to all its locations. The PATCH endpoint `/api/items/[id]/batch-locations/[batchLocationId]/expiration` accepts only `{ expirationDate: "YYYY-MM-DD" | null }`, validates company and business-unit access, and performs one batch update. Invalid dates, unavailable batches, and denied access return safe errors. Successful saves refresh active item location views and mark cached location pages and stock adjustments stale. Verify edits and clearing without reloading, permission denial, and that failed saves leave the dialog open for retry.
 

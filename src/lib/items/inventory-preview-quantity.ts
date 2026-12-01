@@ -12,7 +12,11 @@ const STORED_DECIMAL_SCALE = 10_000;
 const toStoredScaleInteger = (value: number): number => Math.round(value * STORED_DECIMAL_SCALE);
 
 export type InventoryPreviewQuantityFormatter = {
-  /** Every row keeps the existing whole-number base figure, nominated or not. */
+  /**
+   * Whole base units, grouped for the active locale. A fractional part is dropped rather than
+   * rounded, and the Items list and its quantity breakdown share this rule so the figure a user
+   * opens matches the figures inside.
+   */
   formatBase: (baseQuantity: number | string | null | undefined) => string;
   /**
    * Whole nominated units only: a partial unit is dropped rather than rounded up, so
@@ -38,18 +42,20 @@ export const createInventoryPreviewQuantityFormatter = (
 ): InventoryPreviewQuantityFormatter => {
   // One formatter per locale instead of one per cell, since every row reuses it.
   const numberFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+  // Math.trunc keeps the sign, so a negative fraction would format as "-0".
+  const formatWhole = (value: number) => numberFormat.format(value === 0 ? 0 : value);
 
   return {
-    formatBase: (baseQuantity) => String(Math.trunc(toFiniteNumber(baseQuantity))),
+    formatBase: (baseQuantity) => formatWhole(Math.trunc(toFiniteNumber(baseQuantity))),
     formatEquivalent: (baseQuantity, previewUnit) => {
       if (!previewUnit) return null;
 
       const divisor = toStoredScaleInteger(toFiniteNumber(previewUnit.qtyPerUnit));
       if (divisor <= 0) return null;
 
-      const wholeUnits = Math.trunc(toStoredScaleInteger(toFiniteNumber(baseQuantity)) / divisor);
-      // Math.trunc keeps the sign, so a negative partial pack would format as "-0".
-      return numberFormat.format(wholeUnits === 0 ? 0 : wholeUnits);
+      return formatWhole(
+        Math.trunc(toStoredScaleInteger(toFiniteNumber(baseQuantity)) / divisor)
+      );
     },
   };
 };

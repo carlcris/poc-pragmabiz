@@ -1,10 +1,13 @@
 import { EXPIRED_BATCHES_REPORT_QUERY_KEY } from "@/hooks/queryKeys";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { transformationOrdersApi } from "@/lib/api/transformation-orders";
 import { transformationOrderIdSchema } from "@/lib/validations/transformation-order";
+import { invalidateItemQuantityComposition } from "@/hooks/item-quantity-composition-cache";
 import type {
   TransformationOrderFilters,
+  ScopedTransformationOrderApi,
+  TransformationOrderDetailApi,
   CreateTransformationOrderRequest,
   UpdateTransformationOrderRequest,
   ExecuteTransformationOrderRequest,
@@ -12,6 +15,23 @@ import type {
 import { INVENTORY_RESERVATIONS_QUERY_KEY } from "@/hooks/queryKeys";
 
 export const TRANSFORMATION_ORDERS_QUERY_KEY = "transformation-orders";
+
+export function invalidateTransformationQuantityComposition(
+  queryClient: QueryClient,
+  order: ScopedTransformationOrderApi | undefined,
+  operation: "reserve" | "execute"
+) {
+  const lines = [
+    ...(order?.inputs ?? []),
+    ...(operation === "execute" ? (order?.outputs ?? []) : []),
+  ];
+  return invalidateItemQuantityComposition(queryClient, {
+    itemIds: lines.map((line) => line.item_id),
+    warehouseIds: [order?.source_warehouse_id, ...lines.map((line) => line.warehouse_id)],
+    businessUnitIds: [order?.business_unit_id],
+    quantityType: operation === "reserve" ? "available" : undefined,
+  });
+}
 
 type InsufficientItem = {
   itemName: string;
@@ -67,7 +87,8 @@ export function useCreateTransformationOrder() {
 
   return useMutation({
     mutationFn: (data: CreateTransformationOrderRequest) => transformationOrdersApi.create(data),
-    onSuccess: () => {
+    onSuccess: (response) => {
+      void invalidateTransformationQuantityComposition(queryClient, response.data, "reserve");
       queryClient.invalidateQueries({ queryKey: [TRANSFORMATION_ORDERS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: ["transformation-templates"] });
       queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
@@ -87,6 +108,16 @@ export function useUpdateTransformationOrder() {
     mutationFn: ({ id, data }: { id: string; data: UpdateTransformationOrderRequest }) =>
       transformationOrdersApi.update(id, data),
     onSuccess: (response, variables) => {
+      const cached = queryClient.getQueryData<{ data: TransformationOrderDetailApi }>([
+        TRANSFORMATION_ORDERS_QUERY_KEY,
+        variables.id,
+      ]);
+      // Updating a draft resizes its existing input commitments in the same warehouse.
+      void invalidateTransformationQuantityComposition(
+        queryClient,
+        cached?.data ?? response.data,
+        "reserve"
+      );
       queryClient.invalidateQueries({ queryKey: [TRANSFORMATION_ORDERS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: [TRANSFORMATION_ORDERS_QUERY_KEY, variables.id] });
       queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
@@ -108,7 +139,12 @@ export function useDeleteTransformationOrder() {
 
   return useMutation({
     mutationFn: (id: string) => transformationOrdersApi.delete(id),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
+      const order = queryClient.getQueryData<{ data: TransformationOrderDetailApi }>([
+        TRANSFORMATION_ORDERS_QUERY_KEY,
+        id,
+      ]);
+      void invalidateTransformationQuantityComposition(queryClient, order?.data, "reserve");
       queryClient.invalidateQueries({ queryKey: [TRANSFORMATION_ORDERS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
@@ -130,6 +166,7 @@ export function useReleaseTransformationOrder() {
   return useMutation({
     mutationFn: (id: string) => transformationOrdersApi.release(id),
     onSuccess: (response, id) => {
+      void invalidateTransformationQuantityComposition(queryClient, response.data, "reserve");
       queryClient.invalidateQueries({ queryKey: [TRANSFORMATION_ORDERS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: [TRANSFORMATION_ORDERS_QUERY_KEY, id] });
       queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
@@ -163,6 +200,7 @@ export function useExecuteTransformationOrder() {
     mutationFn: ({ id, data }: { id: string; data: ExecuteTransformationOrderRequest }) =>
       transformationOrdersApi.execute(id, data),
     onSuccess: (response, variables) => {
+      void invalidateTransformationQuantityComposition(queryClient, response.data, "execute");
       // Invalidate all related queries
       queryClient.invalidateQueries({ queryKey: [TRANSFORMATION_ORDERS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: [TRANSFORMATION_ORDERS_QUERY_KEY, variables.id] });

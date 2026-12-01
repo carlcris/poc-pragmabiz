@@ -71,6 +71,7 @@ it("refreshes reserved and available stock after voiding a delivery note", async
   const before = { qtyOnHand: 10, qtyReserved: 4, qtyAvailable: 6 };
   const after = { qtyOnHand: 10, qtyReserved: 0, qtyAvailable: 10 };
   const active = [
+    ["items", "item-a", "quantity-composition", "bu", { quantityType: "available", page: 1 }],
     ["item-locations", "item-a", "bu", "warehouses", 1],
     ["item-locations", "item-a", "bu", "tree", "planned-warehouse", "root", 1],
     ["item-locations", "item-a", "bu", "node", "actual-warehouse", "actual-bin"],
@@ -78,6 +79,7 @@ it("refreshes reserved and available stock after voiding a delivery note", async
     ["warehouse-locations", "actual-warehouse", "detail", "parent-rack"],
   ];
   const inactive = [
+    ["items", "item-b", "quantity-composition", "bu", { quantityType: "available", page: 2 }],
     ["item-locations", "item-b", "bu", "node", "planned-warehouse", "planned-bin"],
     ["item-locations", "item-a", "bu", "search", "rack", 2],
     ["items", "item-a"],
@@ -99,6 +101,8 @@ it("refreshes reserved and available stock after voiding a delivery note", async
     ],
   ];
   const unrelated = [
+    ["items", "item-a", "quantity-composition", "bu", { quantityType: "on_hand", page: 1 }],
+    ["items", "item-a", "quantity-composition", "other-bu", { quantityType: "available", page: 1 }],
     ["item-locations", "other-item", "bu", "node", "actual-warehouse", "actual-bin"],
     ["items", "item-a", "packages"],
     ["items", "inventory", "other-bu", {}],
@@ -158,6 +162,13 @@ it.each([
     const before = { qtyOnHand: 0, expirationDate: null };
     const after = { qtyOnHand: 10, expirationDate: "2027-11-27" };
     const active = [
+      [
+        "items",
+        "item",
+        "quantity-composition",
+        "destination-bu",
+        { quantityType: "on_hand", warehouseId: "destination", page: 1 },
+      ],
       ["item-locations", "item", "destination-bu", "dest-bin", 1],
       ["item-locations", "item", "destination-bu", "tree", "destination", "root", 1],
       ["warehouse-locations", "destination", "detail", "parent-rack"],
@@ -166,6 +177,13 @@ it.each([
       ["expired-batches-report", "destination-bu", {}],
     ];
     const inactive = [
+      [
+        "items",
+        "item",
+        "quantity-composition",
+        "destination-bu",
+        { quantityType: "available", warehouseId: "line-destination", page: 2 },
+      ],
       ["item-locations", "item", "destination-bu", "warehouses", 2],
       ["item-locations", "item", "destination-bu", "node", "destination", "dest-bin"],
       ["item-locations", "item", "destination-bu", "hierarchy", "destination"],
@@ -179,6 +197,20 @@ it.each([
       ["item-location-batch-report", {}],
     ];
     const unrelated = [
+      [
+        "items",
+        "item",
+        "quantity-composition",
+        "destination-bu",
+        { quantityType: "available", warehouseId: "unrelated-warehouse", page: 1 },
+      ],
+      [
+        "items",
+        "unrelated-item",
+        "quantity-composition",
+        "destination-bu",
+        { quantityType: "on_hand", page: 1 },
+      ],
       ["item-locations", "unrelated-item", "destination-bu", "warehouses", 1],
       ["item-locations", "item", "destination-bu", "node", "unrelated-warehouse", "bin"],
       ["warehouse-locations", "unrelated-warehouse", "children", "root", 1],

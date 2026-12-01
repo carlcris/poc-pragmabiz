@@ -248,6 +248,35 @@ These are the records everything else in the app is built on. Before testing any
 - Check the item's detail cards and **Locations** tab after changing the nomination, without a
   page reload. Confirm that warehouse totals, a location in the tree or search results, the
   selected location's totals, and its batch rows each use their own stock quantity.
+- On **Inventory → Items**, click **On Hand**, then **Available**, on desktop and phone layouts.
+  Each must open the quantity composition dialog without navigating to item details. Check keyboard
+  activation, warehouse and location headings, batch quantity, received date, and expiration date.
+  Confirm each location heading shows its full name address once, for example
+  **Zone 1 / Rack A / Bin 1**, without codes or a repeated **Bin 1** prefix. Warehouse headings show
+  the warehouse name; batch identifiers remain visible in the Batch column.
+  Compare the header total to the clicked quantity: both must show the same whole, grouped figure
+  (for example `38,718`), including reserved stock, pending putaway, warehouse-only stock, and
+  batches without a location. Missing dates must not become today's date. Confirm expired batches
+  show **Expired** and batches expiring within 30 days show **In N Days** below the date.
+  At phone width (375px) confirm the table keeps only **Location / Batch** and **Qty**, each batch
+  shows **Received …** and **Expires …** lines under its code (with the expiry status inline), and
+  scrolling to the end shows the last row in full above the table's bottom border.
+- Open **Available** for an item with reservations and confirm the line
+  **On Hand − Reserved (− Pending Putaway) = Available** matches the list's On Hand, Allocated, and
+  Available values, that partly reserved batches show **N Reserved** under their quantity, that a
+  fully reserved batch still appears at `0`, and that an unallocated commitment appears as a
+  `−N` **Warehouse Reservation Adjustment** with its explanation.
+- For an item with more than 20 composition rows, change pages and confirm that the header keeps
+  the full total, warehouse and location subtotals stay the same on every page that shows that
+  group, the footer notes that subtotals include other pages, the previous rows dim while the next
+  page loads, and later rows retain warehouse/location headings. Test zero stock, a selected
+  warehouse, and switching business units while the dialog is open. Reopen after changing stock or
+  batch expiration and confirm current quantities and dates appear without reloading the browser.
+- Run `supabase/tests/item-quantity-composition.sql` after applying migration
+  `20261201110000_item_quantity_composition.sql` to a seeded local database. Its authenticated
+  fixtures cover 55-batch pagination, full totals, cross-page warehouse and location subtotals, the
+  reconciliation summary, fully reserved batches kept at zero, reservation and putaway composition, nullable
+  dates, access scope, and inconsistent balances; fixture writes roll back.
 - Deactivate an item that has an open Purchase Order or Stock Request line and confirm the existing order is unaffected, but the item can no longer be picked for anything new.
 - Delete an item that has existing stock and/or open orders and see what actually happens to those records — this has no built-in protection, so it's worth deliberately probing for broken displays.
 - Log in as a role without pricing visibility and confirm purchase price / list price genuinely don't leak anywhere (exports, printouts, etc.), not just the main screen.
@@ -967,7 +996,6 @@ multiple warehouse-specific delivery notes from one action.
 - Run `supabase/tests/item-batch-picking-sources.sql` against seeded local Supabase. It uses the
   authenticated role and rolls back fixtures; it covers source pagination, selection, stale stock,
   rack policy, an alternative-source confirmation, and a forced late failure proving rollback.
-
 
 - Pull to refresh on the dashboard, picking list, and pick-list detail screens. Confirm only the
   visible screen's dashboard/list/detail requests run, with no unrelated business-unit, receiving,
@@ -2094,7 +2122,6 @@ redistribute stock. Concurrent allocation or location edits must not create dupl
   `supabase/tests/stock-adjustment-received-date.sql` against local Supabase. Both run authenticated
   operations and roll back fixtures; duplicate rejection also checks rollback after an earlier line.
 
-
 ### Stock Aging completeness regression
 
 - Confirm the column header is **Age** (Chinese: **库龄**), with the year/month/day duration above smaller total-day subtext when months or years are present. Days-only ages (for example, `18 d` and `0 d`) must have no secondary day count. Check zero and missing receipt dates; missing duration should retain `--` above its day count. On-hand, reserved, and available quantities and their subtotals should omit unnecessary decimal zeros (`936`, `12.5`, `0.25`, `0`), while stock values retain two decimal places. Check both Item and Batch grouping.
@@ -2188,9 +2215,7 @@ redistribute stock. Concurrent allocation or location edits must not create dupl
   scenarios together with FIFO, same-warehouse moves, permissions, and rollback after writes;
   all fixtures roll back.
 
-
 Batch expiration editing: In **Inventory Items → Locations → Batches**, users with Items edit permission can choose **Edit Expiration**, enter a date or **Clear Date**, and **Save**. Cancel discards changes. The date belongs to the batch and applies to all its locations. The PATCH endpoint `/api/items/[id]/batch-locations/[batchLocationId]/expiration` accepts only `{ expirationDate: "YYYY-MM-DD" | null }`, validates company and business-unit access, and performs one batch update. Invalid dates, unavailable batches, and denied access return safe errors. Successful saves refresh active item location views and mark cached location pages and stock adjustments stale. Verify edits and clearing without reloading, permission denial, and that failed saves leave the dialog open for retry.
-
 
 Expired Batches report checks: Open **Reports → Inventory → Expired Batches**. Verify the Stock Aging-style settings sidebar and PDF placeholder, with no automatic report fetch or interactive table. Open the Item picker and check six initial items plus **All Items**. Scroll to load more, search by item name or code, then select an item. Click Preview and verify the exact item filter in both grouping modes, conditional batch/item detail columns, per-unit group subtotals, category/warehouse filters, and PDF download/print. Choose **All Items** to clear the item filter. Only expiration dates before the selected date with positive on-hand stock qualify; test exhausted, future, same-day, and unset expiration dates. Confirm batches disappear immediately after clearing/changing expiration or exhausting stock. Check current-business-unit and company isolation, Reports permission denial, and safe 413 errors for more than 500 rows per group page or PDF. Run `supabase/tests/expired-batches-report.sql` against seeded local Supabase; all fixtures roll back. PDF render regression coverage is in `ExpiredBatchesReportPDF.test.tsx`.
 

@@ -3369,6 +3369,40 @@ export type TranslationKeys = {
     warehouse: string;
     clearAllFilters: string;
   };
+  itemQuantityComposition: {
+    openOnHand: string;
+    openAvailable: string;
+    onHandTitle: string;
+    availableTitle: string;
+    totalOnHand: string;
+    totalAvailable: string;
+    reconciliation: string;
+    reconciliationWithPutaway: string;
+    locationOrBatch: string;
+    warehouseTotal: string;
+    locationSubtotal: string;
+    qty: string;
+    qtyWithUnit: string;
+    receivedDate: string;
+    expirationDate: string;
+    unassignedLocation: string;
+    unnamedLocation: string;
+    pendingPutaway: string;
+    pendingPutawayHint: string;
+    warehouseReservation: string;
+    warehouseReservationHint: string;
+    reservedOnRow: string;
+    expired: string;
+    expiresToday: string;
+    expiresInDays: string;
+    receivedOn: string;
+    expiresOn: string;
+    subtotalsNote: string;
+    noBatch: string;
+    empty: string;
+    loadError: string;
+    balanceMismatch: string;
+  };
   stockInTransitPage: {
     title: string;
     subtitle: string;
@@ -8020,6 +8054,42 @@ export const translations: Record<Locale, TranslationKeys> = {
       filters: "Filters",
       warehouse: "Warehouse",
       clearAllFilters: "Clear All",
+    },
+    itemQuantityComposition: {
+      openOnHand: "View on-hand breakdown for {item}: {quantity}",
+      openAvailable: "View available breakdown for {item}: {quantity}",
+      onHandTitle: "On Hand Breakdown",
+      availableTitle: "Available Breakdown",
+      totalOnHand: "Total On Hand",
+      totalAvailable: "Total Available",
+      reconciliation: "{onHand} On Hand − {reserved} Reserved = {available} Available",
+      reconciliationWithPutaway:
+        "{onHand} On Hand − {reserved} Reserved − {putaway} Pending Putaway = {available} Available",
+      locationOrBatch: "Location / Batch",
+      warehouseTotal: "Total",
+      locationSubtotal: "Subtotal",
+      qty: "Qty",
+      qtyWithUnit: "Qty ({unit})",
+      receivedDate: "Received",
+      expirationDate: "Expires",
+      unassignedLocation: "Unassigned Location",
+      unnamedLocation: "Unnamed Location",
+      pendingPutaway: "Pending Putaway",
+      pendingPutawayHint: "Received, not shelved yet.",
+      warehouseReservation: "Warehouse Reservation Adjustment",
+      warehouseReservationHint: "Reserved at warehouse level, not yet allocated to a batch.",
+      reservedOnRow: "{quantity} Reserved",
+      expired: "Expired",
+      expiresToday: "Expires Today",
+      expiresInDays: "{count, plural, one {In # Day} other {In # Days}}",
+      receivedOn: "Received {date}",
+      expiresOn: "Expires {date}",
+      subtotalsNote: "Subtotals include rows on other pages.",
+      noBatch: "No Batch",
+      empty: "No stock to show for this quantity.",
+      loadError: "Unable to load the quantity breakdown. Please try again.",
+      balanceMismatch:
+        "The warehouse and batch balances do not match. Try again, and if the issue continues, ask your inventory administrator to reconcile the balances for this item.",
     },
     stockInTransitPage: {
       title: "Stock In Transit",
@@ -15401,6 +15471,41 @@ export const translations: Record<Locale, TranslationKeys> = {
       filters: "筛选",
       warehouse: "仓库",
       clearAllFilters: "全部清除",
+    },
+    itemQuantityComposition: {
+      openOnHand: "查看{item}的现有库存明细：{quantity}",
+      openAvailable: "查看{item}的可用数量明细：{quantity}",
+      onHandTitle: "现有库存明细",
+      availableTitle: "可用数量明细",
+      totalOnHand: "现有库存合计",
+      totalAvailable: "可用数量合计",
+      reconciliation: "现有 {onHand} − 预留 {reserved} = 可用 {available}",
+      reconciliationWithPutaway: "现有 {onHand} − 预留 {reserved} − 待上架 {putaway} = 可用 {available}",
+      locationOrBatch: "库位 / 批次",
+      warehouseTotal: "合计",
+      locationSubtotal: "小计",
+      qty: "数量",
+      qtyWithUnit: "数量（{unit}）",
+      receivedDate: "收货日期",
+      expirationDate: "到期日期",
+      unassignedLocation: "未分配库位",
+      unnamedLocation: "未命名库位",
+      pendingPutaway: "待上架",
+      pendingPutawayHint: "已收货，尚未上架。",
+      warehouseReservation: "仓库预留数量调整",
+      warehouseReservationHint: "仓库级预留，尚未分配到批次。",
+      reservedOnRow: "预留 {quantity}",
+      expired: "已过期",
+      expiresToday: "今天到期",
+      expiresInDays: "剩余 {count} 天",
+      receivedOn: "收货 {date}",
+      expiresOn: "到期 {date}",
+      subtotalsNote: "小计包含其他页面的行。",
+      noBatch: "无批次",
+      empty: "此数量没有库存明细。",
+      loadError: "无法加载数量明细。请重试。",
+      balanceMismatch:
+        "仓库库存与批次库存不一致。请重试。如果问题仍然存在，请让库存管理员核对此商品的库存。",
     },
     stockInTransitPage: {
       title: "在途库存",

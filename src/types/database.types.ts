@@ -12790,6 +12790,18 @@ export type Database = {
         };
         Returns: Json;
       };
+      get_item_quantity_composition: {
+        Args: {
+          p_business_unit_id?: string;
+          p_company_id: string;
+          p_item_id: string;
+          p_limit?: number;
+          p_page?: number;
+          p_quantity_type?: string;
+          p_warehouse_id?: string;
+        };
+        Returns: Json;
+      };
       get_item_warehouse_stock_summary: {
         Args: {
           p_business_unit_id?: string;

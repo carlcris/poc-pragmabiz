@@ -13,6 +13,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { InventoryPreviewQuantity } from "@/components/items/InventoryPreviewQuantity";
+import {
+  ItemQuantityCompositionTrigger,
+  type OpenItemQuantityComposition,
+} from "@/components/items/ItemQuantityCompositionTrigger";
 import { ItemImage } from "@/components/items/ItemImage";
 import {
   AnyPermissionGuard,
@@ -29,6 +33,7 @@ type InventoryItemMobileListProps = {
   formatPreviewQuantity: InventoryPreviewQuantityFormatter;
   onEditItem: (item: ItemInventoryRow) => void;
   onDeleteItem: (item: ItemInventoryRow) => void;
+  onOpenQuantityComposition: OpenItemQuantityComposition;
   isDeletePending: boolean;
 };
 
@@ -42,6 +47,7 @@ export function InventoryItemMobileList({
   formatPreviewQuantity,
   onEditItem,
   onDeleteItem,
+  onOpenQuantityComposition,
   isDeletePending,
 }: InventoryItemMobileListProps) {
   const t = useTranslations("itemsPage");
@@ -121,7 +127,14 @@ export function InventoryItemMobileList({
           <dl className="grid grid-cols-4 gap-2 tabular-nums">
             <div className="flex flex-col">
               <dt className="text-xs text-muted-foreground">{t("onHand")}</dt>
-              <dd className="text-sm font-medium">{renderPreviewQuantity(item, item.onHand)}</dd>
+              <dd className="text-sm font-medium">
+                <ItemQuantityCompositionTrigger
+                  item={item}
+                  quantityType="on_hand"
+                  formatPreviewQuantity={formatPreviewQuantity}
+                  onOpen={onOpenQuantityComposition}
+                />
+              </dd>
             </div>
             <div className="flex flex-col">
               <dt className="text-xs text-muted-foreground">{t("allocated")}</dt>
@@ -135,7 +148,14 @@ export function InventoryItemMobileList({
             </div>
             <div className="flex flex-col">
               <dt className="text-xs text-muted-foreground">{t("available")}</dt>
-              <dd className="text-sm font-bold">{renderPreviewQuantity(item, item.available)}</dd>
+              <dd className="text-sm font-bold">
+                <ItemQuantityCompositionTrigger
+                  item={item}
+                  quantityType="available"
+                  formatPreviewQuantity={formatPreviewQuantity}
+                  onOpen={onOpenQuantityComposition}
+                />
+              </dd>
             </div>
           </dl>
         </li>

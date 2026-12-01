@@ -1,6 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api";
-import { ITEM_LOCATIONS_QUERY_KEY, EXPIRED_BATCHES_REPORT_QUERY_KEY } from "@/hooks/queryKeys";
+import {
+  ITEM_LOCATIONS_QUERY_KEY,
+  EXPIRED_BATCHES_REPORT_QUERY_KEY,
+  ITEMS_QUERY_KEY,
+  ITEM_QUANTITY_COMPOSITION_QUERY_KEY,
+} from "@/hooks/queryKeys";
 import { STOCK_ADJUSTMENTS_QUERY_KEY } from "@/hooks/useStockAdjustments";
 
 export function useUpdateItemBatchExpiration(itemId: string) {
@@ -21,6 +26,9 @@ export function useUpdateItemBatchExpiration(itemId: string) {
       await Promise.all([
         client.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] }),
         client.invalidateQueries({ queryKey: [ITEM_LOCATIONS_QUERY_KEY, itemId] }),
+        client.invalidateQueries({
+          queryKey: [ITEMS_QUERY_KEY, itemId, ITEM_QUANTITY_COMPOSITION_QUERY_KEY],
+        }),
         client.invalidateQueries({ queryKey: [STOCK_ADJUSTMENTS_QUERY_KEY] }),
       ]);
     },

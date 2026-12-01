@@ -128,6 +128,21 @@ it("keeps the table and inline filters from md up", () => {
 });
 
 it.each([true, false])(
+  "exposes both stock quantities as dialog buttons (table layout: %s)",
+  (isTableLayout) => {
+    mocks.isTableLayout = isTableLayout;
+    const html = renderToStaticMarkup(<ItemsPage />);
+    expect(html).toMatch(
+      /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="openOnHand"[^>]*><span[^>]*>8<\/span>/
+    );
+    expect(html).toMatch(
+      /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="openAvailable"[^>]*><span[^>]*>6<\/span>/
+    );
+    expect(html).not.toContain("On Hand Breakdown");
+  }
+);
+
+it.each([true, false])(
   "shows the nominated unit equivalent below base quantities without parentheses (table layout: %s)",
   (isTableLayout) => {
     mocks.isTableLayout = isTableLayout;
@@ -135,7 +150,7 @@ it.each([true, false])(
     mocks.quantities = { onHand: 1000, allocated: 200, putawayQty: 350, available: 800 };
     const html = renderToStaticMarkup(<ItemsPage />);
     const onHandPreview = html.match(
-      /<(?:td|dd)[^>]*><span>1000<\/span><span class="([^"]+)">20 BOX \(50\)<\/span>/
+      /<(?:td|dd)[^>]*><button[^>]*><span[^>]*>1,000<\/span><span class="([^"]+)">20 BOX \(50\)<\/span>/
     );
     expect(onHandPreview?.[1].split(" ")).toContain("block");
     expect(html).toContain("4 BOX (50)");
@@ -143,8 +158,9 @@ it.each([true, false])(
     expect(html).toContain("16 BOX (50)");
     // The wrapping parentheses are gone; the saved label keeps its own pack size.
     expect(html).not.toContain("(20 BOX (50))");
-    expect(html).toContain("1000");
-    expect(html).not.toContain("1,000");
+    // Base figures are whole units grouped for the locale, the same rule as the breakdown dialog.
+    expect(html).toContain("1,000");
+    expect(html).not.toMatch(/>1000</);
     expect(html.match(/BOX \(50\)/g)).toHaveLength(4);
   }
 );
@@ -211,9 +227,10 @@ it.each([true, false])(
     mocks.isTableLayout = isTableLayout;
     mocks.quantities = { onHand: 1000.75, allocated: 200, putawayQty: 350, available: 800 };
     const html = renderToStaticMarkup(<ItemsPage />);
-    expect(html).toContain("1000");
+    expect(html).toContain("1,000");
     expect(html).not.toContain("1000.75");
-    expect(html).not.toContain("1,000");
+    expect(html).not.toContain("1,000.75");
+    expect(html).not.toContain("1,001");
     expect(html).not.toContain("BOX");
   }
 );
