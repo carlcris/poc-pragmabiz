@@ -4,6 +4,7 @@ export const PICK_LISTS_QUERY_KEY = "pick-lists";
 export const WAREHOUSE_DASHBOARD_QUERY_KEY = "warehouse-dashboard";
 export const NOTIFICATIONS_QUERY_KEY = "notifications";
 export const ITEMS_QUERY_KEY = "items";
+export const ITEM_INVENTORY_QUERY_KEY = [ITEMS_QUERY_KEY, "inventory"] as const;
 export const ITEM_QUANTITY_COMPOSITION_QUERY_KEY = "quantity-composition";
 export const ITEM_PACKAGES_QUERY_KEY = "packages";
 export const ITEMS_STATS_QUERY_KEY = "items-stats";
@@ -17,6 +18,10 @@ export const STOCK_REQUISITIONS_QUERY_KEY = "stockRequisitions";
 export const PURCHASE_ON_ORDER_QUERY_KEY = "purchaseOnOrder";
 export const LOAD_LISTS_QUERY_KEY = "loadLists";
 export const STOCK_IN_TRANSIT_QUERY_KEY = "stock-in-transit";
+export const STOCK_IN_TRANSIT_QUERY_PREFIXES = [
+  ITEM_INVENTORY_QUERY_KEY,
+  [STOCK_IN_TRANSIT_QUERY_KEY],
+] as const;
 export const GRNS_QUERY_KEY = "grns";
 export const PUTAWAY_TASKS_QUERY_KEY = "putaway-tasks";
 export const REORDER_ALERTS_QUERY_KEY = "reorderAlerts";

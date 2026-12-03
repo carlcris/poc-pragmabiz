@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
@@ -24,6 +24,7 @@ import { ItemCategorySelect } from "@/components/items/ItemCategorySelect";
 import type { ItemInventoryRow } from "@/types/item-inventory";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useBusinessUnitStore } from "@/stores/businessUnitStore";
+import { useAuthStore } from "@/stores/authStore";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -60,6 +61,10 @@ import {
   InventoryItemMobileListSkeleton,
 } from "@/components/items/InventoryItemMobileList";
 import { InventoryPreviewQuantity } from "@/components/items/InventoryPreviewQuantity";
+import {
+  ItemStockInTransitQuantity,
+  type OpenItemStockInTransit,
+} from "@/components/items/ItemStockInTransitQuantity";
 import { ItemQuantityCompositionDialog } from "@/components/items/ItemQuantityCompositionDialog";
 import {
   ItemQuantityCompositionTrigger,
@@ -76,6 +81,16 @@ const ConfirmDialog = dynamic(
   () => import("@/components/shared/ConfirmDialog").then((mod) => mod.ConfirmDialog),
   { ssr: false }
 );
+const ItemStockInTransitDialog = dynamic(
+  () =>
+    import("@/components/items/ItemStockInTransitDialog").then(
+      (mod) => mod.ItemStockInTransitDialog
+    ),
+  { ssr: false }
+);
+
+// Keep the desktop list wide enough for the quantity columns, including while it loads.
+const ITEMS_TABLE_CONTAINER_CLASS_NAME = "min-w-[1240px] overflow-visible";
 
 type ItemExportFormat = "csv" | "xlsx" | "pdf";
 type QuantityCompositionSelection = {
@@ -86,6 +101,14 @@ type QuantityCompositionSelection = {
   businessUnitId: string;
   warehouseId: string | undefined;
   quantityType: ItemQuantityType;
+  trigger: HTMLButtonElement;
+};
+type StockInTransitSelection = {
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  baseUnitCode: string;
+  companyId: string;
   trigger: HTMLButtonElement;
 };
 
@@ -107,6 +130,8 @@ function ItemsPageContent() {
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
   const [quantityComposition, setQuantityComposition] =
     useState<QuantityCompositionSelection | null>(null);
+  const [stockInTransit, setStockInTransit] = useState<StockInTransitSelection | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   // Phones get stacked rows and a Filters panel; md and up keep the table and inline filters.
   // The match is unknown in server HTML, so that first paint uses CSS-switched skeletons
   // instead of committing either layout and swapping after hydration.
@@ -116,6 +141,7 @@ function ItemsPageContent() {
 
   const { formatCurrency } = useCurrency();
   const deleteItem = useDeleteItem();
+  const companyId = useAuthStore((state) => state.user?.companyId);
   const currentBusinessUnit = useBusinessUnitStore((state) => state.currentBusinessUnit);
   const hasBusinessUnitHydrated = useBusinessUnitStore((state) => state.hasHydrated);
   const isBusinessUnitLoading = useBusinessUnitStore((state) => state.isLoading);
@@ -172,6 +198,7 @@ function ItemsPageContent() {
     setWarehouseFilter("");
     setPage(1);
     setQuantityComposition(null);
+    setStockInTransit(null);
   }, [currentBusinessUnit?.id]);
 
   const isInitialLoading = isLoading || !areItemQueriesEnabled;
@@ -267,6 +294,10 @@ function ItemsPageContent() {
     () => createInventoryPreviewQuantityFormatter(locale),
     [locale]
   );
+  const formatTransitQuantity = useMemo(
+    () => createInventoryPreviewQuantityFormatter(locale, { showFractionalBase: true }),
+    [locale]
+  );
 
   const activeFilterCount =
     Number(categoryFilter !== "all") +
@@ -303,6 +334,18 @@ function ItemsPageContent() {
       businessUnitId: currentBusinessUnit.id,
       warehouseId: warehouseFilter || undefined,
       quantityType,
+      trigger,
+    });
+  };
+
+  const openStockInTransit: OpenItemStockInTransit = (item, trigger) => {
+    if (!companyId) return;
+    setStockInTransit({
+      itemId: item.id,
+      itemCode: item.code,
+      itemName: item.name,
+      baseUnitCode: item.baseUnitCode,
+      companyId,
       trigger,
     });
   };
@@ -354,6 +397,7 @@ function ItemsPageContent() {
     t("onHand"),
     t("allocated"),
     t("putawayQty"),
+    t("inTransitCompany"),
     t("available"),
     tCommon("status"),
     t("purchasePrice"),
@@ -381,6 +425,7 @@ function ItemsPageContent() {
       item.onHand,
       item.allocated,
       item.putawayQty,
+      item.inTransitCompanyQty,
       item.available,
       getStatusLabel(item.status),
       item.purchasePrice,
@@ -410,7 +455,7 @@ function ItemsPageContent() {
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
     const tableWidth = pageWidth - margin * 2;
-    const columnWidths = [58, 140, 76, 42, 48, 48, 58, 58, 48, 58, 58, 58];
+    const columnWidths = [58, 140, 76, 42, 48, 48, 58, 68, 58, 48, 58, 58];
     const scale = tableWidth / columnWidths.reduce((sum, width) => sum + width, 0);
     const widths = columnWidths.map((width) => width * scale);
     const rowHeight = 24;
@@ -428,11 +473,14 @@ function ItemsPageContent() {
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8);
       let x = margin;
+      let headerLineCount = 1;
       headers.forEach((header, index) => {
-        doc.text(doc.splitTextToSize(header, widths[index] - 4), x + 2, y);
+        const lines: string[] = doc.splitTextToSize(header, widths[index] - 4);
+        doc.text(lines, x + 2, y);
+        headerLineCount = Math.max(headerLineCount, lines.length);
         x += widths[index];
       });
-      y += rowHeight;
+      y += Math.max(rowHeight, headerLineCount * 10 + 8);
       doc.line(margin, y - 8, pageWidth - margin, y - 8);
       doc.setFont("helvetica", "normal");
     };
@@ -521,6 +569,7 @@ function ItemsPageContent() {
     <div className="relative min-w-0 flex-1 md:min-w-[200px]">
       <Search className="absolute left-2 top-3.5 h-4 w-4 text-muted-foreground md:top-2.5" />
       <Input
+        ref={searchInputRef}
         placeholder={t("searchPlaceholder")}
         value={searchInput}
         onChange={(e) => {
@@ -582,16 +631,17 @@ function ItemsPageContent() {
   );
 
   const tableSkeleton = (
-    <div className="h-full overflow-y-auto overscroll-contain rounded-md border">
-      <Table containerClassName="overflow-visible">
+    <div className="h-full overflow-auto overscroll-contain rounded-md border">
+      <Table containerClassName={ITEMS_TABLE_CONTAINER_CLASS_NAME}>
         <TableHeader className="sticky top-0 z-10 bg-background shadow-sm [&_th]:bg-background">
           <TableRow>
-            <TableHead className="w-[80px]">{t("image")}</TableHead>
+            <TableHead className="w-20">{t("image")}</TableHead>
             <TableHead className="w-96">{t("itemName")}</TableHead>
             <TableHead>{t("category")}</TableHead>
             <TableHead className="text-right">{t("onHand")}</TableHead>
             <TableHead className="text-right">{t("allocated")}</TableHead>
             <TableHead className="text-right">{t("putawayQty")}</TableHead>
+            <TableHead className="text-right">{t("inTransitCompany")}</TableHead>
             <TableHead className="text-right">{t("available")}</TableHead>
             <TableHead>{tCommon("status")}</TableHead>
             <TableHead className="text-right">{tCommon("actions")}</TableHead>
@@ -609,6 +659,9 @@ function ItemsPageContent() {
               </TableCell>
               <TableCell>
                 <Skeleton className="h-4 w-28" />
+              </TableCell>
+              <TableCell className="text-right">
+                <Skeleton className="ml-auto h-4 w-16" />
               </TableCell>
               <TableCell className="text-right">
                 <Skeleton className="ml-auto h-4 w-16" />
@@ -860,22 +913,25 @@ function ItemsPageContent() {
               items={items}
               renderStatus={getStatusBadge}
               formatPreviewQuantity={formatPreviewQuantity}
+              formatTransitQuantity={formatTransitQuantity}
               onEditItem={handleEditItem}
               onDeleteItem={handleDeleteItem}
               onOpenQuantityComposition={openQuantityComposition}
+              onOpenStockInTransit={openStockInTransit}
               isDeletePending={deleteItem.isPending}
             />
           ) : (
             <div className="h-full overflow-auto overscroll-contain rounded-md border">
-              <Table containerClassName="min-w-[1240px] overflow-visible">
+              <Table containerClassName={ITEMS_TABLE_CONTAINER_CLASS_NAME}>
                 <TableHeader className="sticky top-0 z-10 bg-background shadow-sm [&_th]:bg-background">
                   <TableRow>
-                    <TableHead className="w-[80px]">{t("image")}</TableHead>
+                    <TableHead className="w-20">{t("image")}</TableHead>
                     <TableHead className="w-96">{t("itemName")}</TableHead>
                     <TableHead>{t("category")}</TableHead>
                     <TableHead className="text-right">{t("onHand")}</TableHead>
                     <TableHead className="text-right">{t("allocated")}</TableHead>
                     <TableHead className="text-right">{t("putawayQty")}</TableHead>
+                    <TableHead className="text-right">{t("inTransitCompany")}</TableHead>
                     <TableHead className="text-right">{t("available")}</TableHead>
                     <TableHead>{tCommon("status")}</TableHead>
                     <TableHead className="text-right">{tCommon("actions")}</TableHead>
@@ -938,6 +994,13 @@ function ItemsPageContent() {
                           baseQuantity={item.putawayQty}
                           previewUnit={item.inventoryPreviewUnit}
                           formatPreviewQuantity={formatPreviewQuantity}
+                        />
+                      </TableCell>
+                      <TableCell className="text-right font-medium tabular-nums">
+                        <ItemStockInTransitQuantity
+                          item={item}
+                          formatQuantity={formatTransitQuantity}
+                          onOpen={openStockInTransit}
                         />
                       </TableCell>
                       <TableCell className="text-right font-semibold">
@@ -1035,6 +1098,21 @@ function ItemsPageContent() {
             onClose={() => setQuantityComposition(null)}
           />
         )}
+      {areItemQueriesEnabled && stockInTransit && stockInTransit.companyId === companyId && (
+        <ItemStockInTransitDialog
+          itemId={stockInTransit.itemId}
+          itemName={stockInTransit.itemName}
+          itemCode={stockInTransit.itemCode}
+          baseUnitCode={stockInTransit.baseUnitCode}
+          companyId={stockInTransit.companyId}
+          formatQuantity={formatTransitQuantity}
+          onClose={() => setStockInTransit(null)}
+          returnFocus={() => {
+            if (stockInTransit.trigger.isConnected) stockInTransit.trigger.focus();
+            else searchInputRef.current?.focus();
+          }}
+        />
+      )}
       {deleteDialogOpen && (
         <ConfirmDialog
           open={deleteDialogOpen}

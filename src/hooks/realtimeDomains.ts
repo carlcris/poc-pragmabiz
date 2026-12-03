@@ -8,12 +8,14 @@ import {
   PICK_LISTS_QUERY_KEY,
   STOCK_BALANCES_QUERY_KEY,
   STOCK_REQUISITIONS_QUERY_KEY,
+  STOCK_IN_TRANSIT_QUERY_PREFIXES,
   STOCK_TRANSACTIONS_QUERY_KEY,
 } from "@/hooks/queryKeys";
+import type { RealtimeQueryKey } from "@/hooks/useRealtimeQueryInvalidation";
 
 export type RealtimeDomainConfig = {
   tables: string[];
-  queryKeys: string[];
+  queryKeys: readonly RealtimeQueryKey[];
   schema?: string;
   debounceMs?: number;
   channelKey?: string;
@@ -52,6 +54,11 @@ export const realtimeDomains = {
     ],
     queryKeys: [STOCK_REQUISITIONS_QUERY_KEY, LOAD_LISTS_QUERY_KEY, GRNS_QUERY_KEY],
     channelKey: "purchasing",
+  },
+  stockInTransit: {
+    tables: ["load_lists", "load_list_items"],
+    queryKeys: STOCK_IN_TRANSIT_QUERY_PREFIXES,
+    channelKey: "stock-in-transit",
   },
 } satisfies Record<string, RealtimeDomainConfig>;
 

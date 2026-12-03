@@ -9,10 +9,7 @@ export function useStockInTransitItems(
   search: string | undefined,
   { enabled, companyId }: { enabled: boolean; companyId?: string }
 ) {
-  useRealtimeDomainInvalidation("purchasing", {
-    queryKeys: [STOCK_IN_TRANSIT_QUERY_KEY],
-    enabled,
-  });
+  useRealtimeDomainInvalidation("stockInTransit", { enabled });
 
   return useInfiniteQuery({
     queryKey: [

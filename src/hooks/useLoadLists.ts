@@ -8,6 +8,7 @@ import {
 import {
   LOAD_LISTS_QUERY_KEY,
   STOCK_IN_TRANSIT_QUERY_KEY,
+  STOCK_IN_TRANSIT_QUERY_PREFIXES,
   WAREHOUSE_DASHBOARD_QUERY_KEY,
 } from "@/hooks/queryKeys";
 import { invalidateStockRequisitionFulfillment } from "@/hooks/stock-requisition-fulfillment-cache";
@@ -110,11 +111,14 @@ export function useUpdateLoadListStatus() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: UpdateLoadListStatusRequest }) =>
       loadListsApi.updateLoadListStatus(id, data),
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: [LOAD_LISTS_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: [LOAD_LISTS_QUERY_KEY, variables.id] });
-      queryClient.invalidateQueries({ queryKey: [STOCK_IN_TRANSIT_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: [WAREHOUSE_DASHBOARD_QUERY_KEY] });
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: [LOAD_LISTS_QUERY_KEY] }),
+        queryClient.invalidateQueries({ queryKey: [WAREHOUSE_DASHBOARD_QUERY_KEY] }),
+        ...STOCK_IN_TRANSIT_QUERY_PREFIXES.map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey })
+        ),
+      ]);
     },
   });
 }

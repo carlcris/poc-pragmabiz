@@ -3339,6 +3339,9 @@ export type TranslationKeys = {
     onHand: string;
     allocated: string;
     putawayQty: string;
+    inTransitCompany: string;
+    openInTransit: string;
+    inTransitScope: string;
     buInventory: string;
     available: string;
     normal: string;
@@ -8024,6 +8027,10 @@ export const translations: Record<Locale, TranslationKeys> = {
       onHand: "On Hand",
       allocated: "Allocated",
       putawayQty: "Putaway Qty",
+      inTransitCompany: "In Transit",
+      openInTransit: "View in-transit shipments for {item} ({quantity})",
+      inTransitScope:
+        "Includes supplier load lists marked In Transit across all business units, regardless of the warehouse filter. Quantities leave this total when the load list is marked Arrived.",
       buInventory: "All Inventories",
       available: "Available",
       normal: "Normal",
@@ -15489,6 +15496,10 @@ export const translations: Record<Locale, TranslationKeys> = {
       onHand: "现有库存",
       allocated: "已分配",
       putawayQty: "待上架数量",
+      inTransitCompany: "在途数量",
+      openInTransit: "查看{item}的在途装载单（{quantity}）",
+      inTransitScope:
+        "统计公司所有业务单位中标记为在途的供应商装载单，不受仓库筛选限制。装载单标记为已到达后，其数量将从在途总量中扣除。",
       buInventory: "全部库存",
       available: "可用数量",
       normal: "正常",

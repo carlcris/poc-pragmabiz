@@ -14,6 +14,10 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { InventoryPreviewQuantity } from "@/components/items/InventoryPreviewQuantity";
 import {
+  ItemStockInTransitQuantity,
+  type OpenItemStockInTransit,
+} from "@/components/items/ItemStockInTransitQuantity";
+import {
   ItemQuantityCompositionTrigger,
   type OpenItemQuantityComposition,
 } from "@/components/items/ItemQuantityCompositionTrigger";
@@ -31,9 +35,11 @@ type InventoryItemMobileListProps = {
   items: ItemInventoryRow[];
   renderStatus: (status: ItemInventoryRow["status"]) => ReactNode;
   formatPreviewQuantity: InventoryPreviewQuantityFormatter;
+  formatTransitQuantity: InventoryPreviewQuantityFormatter;
   onEditItem: (item: ItemInventoryRow) => void;
   onDeleteItem: (item: ItemInventoryRow) => void;
   onOpenQuantityComposition: OpenItemQuantityComposition;
+  onOpenStockInTransit: OpenItemStockInTransit;
   isDeletePending: boolean;
 };
 
@@ -45,9 +51,11 @@ export function InventoryItemMobileList({
   items,
   renderStatus,
   formatPreviewQuantity,
+  formatTransitQuantity,
   onEditItem,
   onDeleteItem,
   onOpenQuantityComposition,
+  onOpenStockInTransit,
   isDeletePending,
 }: InventoryItemMobileListProps) {
   const t = useTranslations("itemsPage");
@@ -124,7 +132,7 @@ export function InventoryItemMobileList({
               </DropdownMenu>
             </AnyPermissionGuard>
           </div>
-          <dl className="grid grid-cols-4 gap-2 tabular-nums">
+          <dl className="grid grid-cols-3 gap-2 tabular-nums sm:grid-cols-5">
             <div className="flex flex-col">
               <dt className="text-xs text-muted-foreground">{t("onHand")}</dt>
               <dd className="text-sm font-medium">
@@ -144,6 +152,16 @@ export function InventoryItemMobileList({
               <dt className="text-xs text-muted-foreground">{t("putawayQty")}</dt>
               <dd className="text-sm font-medium">
                 {renderPreviewQuantity(item, item.putawayQty)}
+              </dd>
+            </div>
+            <div className="flex flex-col">
+              <dt className="text-xs text-muted-foreground">{t("inTransitCompany")}</dt>
+              <dd className="text-sm font-medium">
+                <ItemStockInTransitQuantity
+                  item={item}
+                  formatQuantity={formatTransitQuantity}
+                  onOpen={onOpenStockInTransit}
+                />
               </dd>
             </div>
             <div className="flex flex-col">
@@ -176,7 +194,7 @@ export function InventoryItemMobileListSkeleton({ rows }: { rows: number }) {
               <Skeleton className="h-3 w-32" />
             </div>
           </div>
-          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-28 w-full sm:h-14" />
         </li>
       ))}
     </ul>

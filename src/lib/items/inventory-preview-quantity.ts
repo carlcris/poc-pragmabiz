@@ -13,9 +13,7 @@ const toStoredScaleInteger = (value: number): number => Math.round(value * STORE
 
 export type InventoryPreviewQuantityFormatter = {
   /**
-   * Whole base units, grouped for the active locale. A fractional part is dropped rather than
-   * rounded, and the Items list and its quantity breakdown share this rule so the figure a user
-   * opens matches the figures inside.
+   * Base units grouped for the active locale. Stock balances use whole units by default.
    */
   formatBase: (baseQuantity: number | string | null | undefined) => string;
   /**
@@ -38,24 +36,31 @@ export type ItemInventoryPreviewLabel = (
 ) => string | null;
 
 export const createInventoryPreviewQuantityFormatter = (
-  locale: string
+  locale: string,
+  { showFractionalBase = false }: { showFractionalBase?: boolean } = {}
 ): InventoryPreviewQuantityFormatter => {
   // One formatter per locale instead of one per cell, since every row reuses it.
   const numberFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+  const fractionalFormat = showFractionalBase
+    ? new Intl.NumberFormat(locale, { maximumFractionDigits: 6 })
+    : null;
   // Math.trunc keeps the sign, so a negative fraction would format as "-0".
   const formatWhole = (value: number) => numberFormat.format(value === 0 ? 0 : value);
 
   return {
-    formatBase: (baseQuantity) => formatWhole(Math.trunc(toFiniteNumber(baseQuantity))),
+    formatBase: (baseQuantity) => {
+      const quantity = toFiniteNumber(baseQuantity);
+      return fractionalFormat
+        ? fractionalFormat.format(quantity)
+        : formatWhole(Math.trunc(quantity));
+    },
     formatEquivalent: (baseQuantity, previewUnit) => {
       if (!previewUnit) return null;
 
       const divisor = toStoredScaleInteger(toFiniteNumber(previewUnit.qtyPerUnit));
       if (divisor <= 0) return null;
 
-      return formatWhole(
-        Math.trunc(toStoredScaleInteger(toFiniteNumber(baseQuantity)) / divisor)
-      );
+      return formatWhole(Math.trunc(toStoredScaleInteger(toFiniteNumber(baseQuantity)) / divisor));
     },
   };
 };

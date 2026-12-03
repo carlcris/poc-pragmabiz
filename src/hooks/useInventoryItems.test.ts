@@ -71,6 +71,7 @@ it("retains rows for pagination but clears quantities from the prior warehouse o
       {
         id: "item",
         code: "ITEM",
+        baseUnitCode: "PCS",
         supplierCode: null,
         name: "Item",
         category: "Glass",
@@ -79,6 +80,7 @@ it("retains rows for pagination but clears quantities from the prior warehouse o
         available: 1698,
         inventoryPreviewUnit: null,
         putawayQty: 0,
+        inTransitCompanyQty: 2,
         reorderPoint: 0,
         status: "normal",
       },

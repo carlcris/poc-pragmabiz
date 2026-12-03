@@ -4,6 +4,7 @@ import {
   ITEMS_QUERY_KEY,
   ITEMS_STATS_QUERY_KEY,
   EXPIRED_BATCHES_REPORT_QUERY_KEY,
+  STOCK_IN_TRANSIT_QUERY_KEY,
 } from "@/hooks/queryKeys";
 import { useRealtimeDomainInvalidation } from "@/hooks/useRealtimeDomainInvalidation";
 import type {
@@ -287,6 +288,7 @@ export function useDeleteItem() {
     mutationFn: (id: string) => itemsApi.deleteItem(id),
     onSuccess: () => {
       invalidateInventoryQueries(queryClient);
+      queryClient.invalidateQueries({ queryKey: [STOCK_IN_TRANSIT_QUERY_KEY] });
     },
   });
 }

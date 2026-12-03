@@ -20,7 +20,7 @@ import {
   type DbItemUnitOptionRow,
 } from "@/lib/items/itemUnitOptions";
 
-export interface ItemWithStock {
+export type ItemWithStock = {
   id: string;
   code: string;
   primaryBarcode?: string;
@@ -38,6 +38,8 @@ export interface ItemWithStock {
   available: number;
   // Derived from open putaway tasks in the selected BU or warehouse scope.
   putawayQty: number;
+  // Company-wide supplier shipments; null when transit was not requested.
+  inTransitCompanyQty: number | null;
   reorderPoint: number;
   maxStockLevel: number;
   status: "normal" | "low_stock" | "out_of_stock" | "overstock" | "discontinued";
@@ -53,7 +55,7 @@ export interface ItemWithStock {
   customFields?: Record<string, unknown> | null;
   isActive: boolean;
   imageUrl?: string;
-}
+};
 
 type ItemStatus = ItemWithStock["status"];
 
@@ -80,6 +82,7 @@ type ItemsRpcRow = {
   allocated: number;
   available: number;
   putaway_qty: number;
+  in_transit_company_qty: number | string | null;
   reorder_point: number;
   max_stock_level: number;
   status: ItemStatus;
@@ -159,6 +162,28 @@ const DEFAULT_PAGE_SIZE = 10;
 const MAX_PAGE_SIZE = 100;
 const ITEM_EXPORT_ROW_LIMIT = 5000;
 const ID_FILTER_CHUNK_SIZE = 100;
+
+const parseItemsExportResult = (value: unknown): { rows: ItemsRpcRow[]; total: number } | null => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { rows, total_count: total } = value as Record<string, unknown>;
+  if (
+    !Array.isArray(rows) ||
+    typeof total !== "number" ||
+    !Number.isSafeInteger(total) ||
+    total < 0 ||
+    rows.length !== (total > ITEM_EXPORT_ROW_LIMIT ? 0 : total) ||
+    rows.some(
+      (row: unknown) =>
+        !row ||
+        typeof row !== "object" ||
+        Array.isArray(row) ||
+        typeof (row as Record<string, unknown>).id !== "string"
+    )
+  ) {
+    return null;
+  }
+  return { rows: rows as ItemsRpcRow[], total };
+};
 
 const parsePositiveInt = (raw: string | null, fallback: number) => {
   const parsed = Number.parseInt(raw || "", 10);
@@ -533,9 +558,6 @@ const transformDbItem = (
 
 async function GETHandler(request: NextRequest) {
   try {
-    // const unauthorized = await requireLookupDataAccess(RESOURCES.ITEMS);
-    // if (unauthorized) return unauthorized;
-
     const context = await requireRequestContext();
     if ("status" in context) return context;
     const { supabase, companyId, currentBusinessUnitId, userId } = context;
@@ -550,12 +572,16 @@ async function GETHandler(request: NextRequest) {
     const includeStock = searchParams.get("includeStock") !== "false";
     const includeStats = searchParams.get("includeStats") === "true";
     const statsOnly = searchParams.get("statsOnly") === "true";
-    const exportMode = ["csv", "xlsx", "pdf"].includes(searchParams.get("exportMode") || "")
-      ? searchParams.get("exportMode")
-      : null;
+    const exportMode = searchParams.get("exportMode");
+    if (exportMode !== null && !["csv", "xlsx", "pdf"].includes(exportMode)) {
+      return NextResponse.json({ error: "Invalid item export format" }, { status: 400 });
+    }
+    if (exportMode && (!includeStock || statsOnly)) {
+      return NextResponse.json({ error: "Invalid item export options" }, { status: 400 });
+    }
     const page = parsePositiveInt(searchParams.get("page"), 1);
     const limit = exportMode
-      ? ITEM_EXPORT_ROW_LIMIT + 1
+      ? ITEM_EXPORT_ROW_LIMIT
       : Math.min(parsePositiveInt(searchParams.get("limit"), DEFAULT_PAGE_SIZE), MAX_PAGE_SIZE);
     const view = searchParams.get("view");
     if (view !== null && view !== "inventory") {
@@ -564,6 +590,11 @@ async function GETHandler(request: NextRequest) {
     const inventoryView = view === "inventory";
     if (inventoryView && (!includeStock || includeStats || statsOnly || exportMode)) {
       return NextResponse.json({ error: "Invalid inventory view options" }, { status: 400 });
+    }
+    const includeTransit = inventoryView || exportMode !== null;
+    if (includeTransit) {
+      const unauthorized = await requirePermission(RESOURCES.ITEMS, "view");
+      if (unauthorized) return unauthorized;
     }
     const capabilities = inventoryView
       ? {}
@@ -758,24 +789,43 @@ id,
       ...statsRpcPayload,
       p_page: exportPage,
       p_limit: candidateLimit,
+      p_include_transit: includeTransit,
     };
 
     const statsRpcPromise = includeStats
       ? supabase.rpc("get_items_enhanced_stats", statsRpcPayload)
       : null;
 
-    const { data: rpcRows, error: rpcError } = await supabase.rpc(
-      "get_items_enhanced_page",
-      rpcPayload
-    );
+    const { data: rpcData, error: rpcError } = exportMode
+      ? await supabase.rpc("get_items_enhanced_export", statsRpcPayload)
+      : await supabase.rpc("get_items_enhanced_page", rpcPayload);
 
     if (rpcError) {
-      console.error("Failed to fetch items via enhanced page RPC:", rpcError);
+      console.error("Failed to fetch items via enhanced inventory RPC:", rpcError);
       return NextResponse.json({ error: "Failed to fetch items" }, { status: 500 });
     }
 
-    const rows = (rpcRows || []) as ItemsRpcRow[];
-    const total = rows.length > 0 ? toNumber(rows[0].total_count) : 0;
+    const exportResult = exportMode ? parseItemsExportResult(rpcData) : null;
+    if (exportMode && !exportResult) {
+      console.error("Inventory export RPC returned an invalid result envelope");
+      return NextResponse.json({ error: "Failed to fetch items" }, { status: 500 });
+    }
+    const rows = exportResult ? exportResult.rows : ((rpcData || []) as ItemsRpcRow[]);
+    if (
+      includeTransit &&
+      rows.some(
+        (row) =>
+          row.in_transit_company_qty == null || !Number.isFinite(Number(row.in_transit_company_qty))
+      )
+    ) {
+      console.error("Inventory RPC returned an invalid requested in-transit quantity");
+      return NextResponse.json({ error: "Failed to fetch items" }, { status: 500 });
+    }
+    const total = exportResult
+      ? exportResult.total
+      : rows.length > 0
+        ? toNumber(rows[0].total_count)
+        : 0;
     if (exportMode && total > ITEM_EXPORT_ROW_LIMIT) {
       return NextResponse.json(
         {
@@ -793,11 +843,12 @@ id,
         name: row.item_name,
         chineseName: row.item_name_cn || undefined,
         category: row.category_name || "",
-        baseUomCode: row.uom_code || "",
+        baseUnitCode: row.uom_code || "",
         onHand: row.on_hand,
         allocated: row.allocated,
         available: row.available,
         putawayQty: row.putaway_qty,
+        inTransitCompanyQty: Number(row.in_transit_company_qty),
         reorderPoint: row.reorder_point,
         status: row.status,
         imageUrl: row.image_url || undefined,
@@ -823,7 +874,7 @@ id,
         previewOptions.map((option) => [option.item_id, option])
       );
       return NextResponse.json({
-        data: pageItems.map(({ baseUomCode, ...item }): ItemInventoryRow => {
+        data: pageItems.map((item): ItemInventoryRow => {
           const option = previewOptionsByItemId.get(item.id);
           return {
             ...item,
@@ -832,7 +883,7 @@ id,
                   displayLabel: buildItemUnitOptionDisplayLabel(
                     option.units_of_measure.code,
                     option.qty_per_unit,
-                    baseUomCode,
+                    item.baseUnitCode,
                     option.option_label
                   ),
                   qtyPerUnit: option.qty_per_unit,
@@ -844,7 +895,9 @@ id,
       });
     }
 
-    const defaultPricingTier = await getDefaultPricingTier(supabase, companyId);
+    const defaultPricingTier = rows.length
+      ? await getDefaultPricingTier(supabase, companyId)
+      : DEFAULT_PRICE_TIER_CODE;
     const priceTiersByItemId = await fetchCurrentPriceTiersByItemId(
       supabase,
       companyId,
@@ -879,6 +932,7 @@ id,
         allocated: row.allocated,
         available: row.available,
         putawayQty: row.putaway_qty,
+        inTransitCompanyQty: includeTransit ? Number(row.in_transit_company_qty) : null,
         reorderPoint: row.reorder_point,
         maxStockLevel: row.max_stock_level,
         status: row.status,
@@ -947,7 +1001,8 @@ id,
       },
       capabilities: itemMasterCapabilities,
     });
-  } catch {
+  } catch (error) {
+    console.error("Failed to fetch items:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   isTableLayout: false as boolean | undefined,
   effects: [] as Array<() => void | (() => void)>,
   inventoryPreviewUnit: null as { displayLabel: string; qtyPerUnit: number } | null,
-  quantities: { onHand: 8, allocated: 2, putawayQty: 1, available: 6 },
+  quantities: { onHand: 8, allocated: 2, putawayQty: 1, inTransitCompanyQty: 0, available: 6 },
 }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -25,6 +25,10 @@ vi.mock("next-intl", () => ({
 vi.mock("@/hooks/useCurrency", () => ({
   useCurrency: () => ({ formatCurrency: (value: number) => `PHP ${value}` }),
 }));
+vi.mock("@/stores/authStore", () => ({
+  useAuthStore: (select: (state: { user: { companyId: string } }) => unknown) =>
+    select({ user: { companyId: "company" } }),
+}));
 vi.mock("@/stores/businessUnitStore", () => ({
   useBusinessUnitStore: (select: (state: unknown) => unknown) =>
     select({ currentBusinessUnit: { id: "unit" }, hasHydrated: true, isLoading: false }),
@@ -36,6 +40,7 @@ vi.mock("@/hooks/useInventoryItems", () => ({
         {
           id: "item",
           code: "ITEM123",
+          baseUnitCode: "PCS",
           name: "Existing inventory row",
           category: "Category",
           ...mocks.quantities,
@@ -82,7 +87,13 @@ beforeEach(() => {
   mocks.allowed = true;
   mocks.isTableLayout = false;
   mocks.inventoryPreviewUnit = null;
-  mocks.quantities = { onHand: 8, allocated: 2, putawayQty: 1, available: 6 };
+  mocks.quantities = {
+    onHand: 8,
+    allocated: 2,
+    putawayQty: 1,
+    inTransitCompanyQty: 0,
+    available: 6,
+  };
 });
 it("keeps existing rows visible during background refresh", () => {
   mocks.fetching = true;
@@ -147,7 +158,13 @@ it.each([true, false])(
   (isTableLayout) => {
     mocks.isTableLayout = isTableLayout;
     mocks.inventoryPreviewUnit = { displayLabel: "BOX (50)", qtyPerUnit: 50 };
-    mocks.quantities = { onHand: 1000, allocated: 200, putawayQty: 350, available: 800 };
+    mocks.quantities = {
+      onHand: 1000,
+      allocated: 200,
+      putawayQty: 350,
+      inTransitCompanyQty: 250.5,
+      available: 800,
+    };
     const html = renderToStaticMarkup(<ItemsPage />);
     const onHandPreview = html.match(
       /<(?:td|dd)[^>]*><button[^>]*><span[^>]*>1,000<\/span><span class="([^"]+)">20 BOX \(50\)<\/span>/
@@ -155,13 +172,28 @@ it.each([true, false])(
     expect(onHandPreview?.[1].split(" ")).toContain("block");
     expect(html).toContain("4 BOX (50)");
     expect(html).toContain("7 BOX (50)");
+    expect(html).toMatch(
+      /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="openInTransit"[^>]*><span[^>]*>250\.5<\/span>/
+    );
+    expect(html).toContain("5 BOX (50)");
     expect(html).toContain("16 BOX (50)");
     // The wrapping parentheses are gone; the saved label keeps its own pack size.
     expect(html).not.toContain("(20 BOX (50))");
     // Base figures are whole units grouped for the locale, the same rule as the breakdown dialog.
     expect(html).toContain("1,000");
     expect(html).not.toMatch(/>1000</);
-    expect(html.match(/BOX \(50\)/g)).toHaveLength(4);
+    expect(html.match(/BOX \(50\)/g)).toHaveLength(5);
+  }
+);
+
+it.each([true, false])(
+  "shows zero company transit as a plain quantity (table layout: %s)",
+  (isTableLayout) => {
+    mocks.isTableLayout = isTableLayout;
+    const html = renderToStaticMarkup(<ItemsPage />);
+    expect(html).toContain("inTransitCompany");
+    expect(html).toMatch(/<(?:td|dd)[^>]*><span>0<\/span><\/(?:td|dd)>/);
+    expect(html).not.toContain('aria-label="openInTransit"');
   }
 );
 
@@ -170,12 +202,18 @@ it.each([true, false])(
   (isTableLayout) => {
     mocks.isTableLayout = isTableLayout;
     mocks.inventoryPreviewUnit = { displayLabel: "BOX (50)", qtyPerUnit: 50 };
-    mocks.quantities = { onHand: 0, allocated: 0, putawayQty: 0, available: 0 };
+    mocks.quantities = {
+      ...mocks.quantities,
+      onHand: 0,
+      allocated: 0,
+      putawayQty: 0,
+      available: 0,
+    };
     const html = renderToStaticMarkup(<ItemsPage />);
     const stockValues = isTableLayout
       ? html.match(/<tbody[^>]*>(.*?)<\/tbody>/)?.[1]
       : html.match(/<dl[^>]*>(.*?)<\/dl>/)?.[1];
-    expect(stockValues?.match(/>0</g)).toHaveLength(4);
+    expect(stockValues?.match(/>0</g)).toHaveLength(5);
     expect(html).not.toContain("BOX (50)");
   }
 );
@@ -186,7 +224,13 @@ it.each([true, false])(
     mocks.isTableLayout = isTableLayout;
     mocks.inventoryPreviewUnit = { displayLabel: "BOX (50)", qtyPerUnit: 50 };
     // 3478 / 50 = 69.56 must read as 69 BOX (50), never 70 and never a fraction.
-    mocks.quantities = { onHand: 3478, allocated: 3478, putawayQty: 3478, available: 3478 };
+    mocks.quantities = {
+      ...mocks.quantities,
+      onHand: 3478,
+      allocated: 3478,
+      putawayQty: 3478,
+      available: 3478,
+    };
     const html = renderToStaticMarkup(<ItemsPage />);
     expect(html).toContain("69 BOX (50)");
     expect(html).not.toContain("69.56");
@@ -199,7 +243,13 @@ it.each([true, false])(
   (isTableLayout) => {
     mocks.isTableLayout = isTableLayout;
     mocks.inventoryPreviewUnit = { displayLabel: "BOX (50)", qtyPerUnit: 50 };
-    mocks.quantities = { onHand: 49, allocated: 0.5, putawayQty: 49, available: 49 };
+    mocks.quantities = {
+      ...mocks.quantities,
+      onHand: 49,
+      allocated: 0.5,
+      putawayQty: 49,
+      available: 49,
+    };
     const html = renderToStaticMarkup(<ItemsPage />);
     expect(html.match(/0 BOX \(50\)/g)).toHaveLength(4);
     expect(html).not.toContain("0.98");
@@ -213,7 +263,13 @@ it.each([true, false])(
   (isTableLayout) => {
     mocks.isTableLayout = isTableLayout;
     mocks.inventoryPreviewUnit = { displayLabel: "BOX(144)", qtyPerUnit: 144 };
-    mocks.quantities = { onHand: 800, allocated: 800, putawayQty: 800, available: 800 };
+    mocks.quantities = {
+      ...mocks.quantities,
+      onHand: 800,
+      allocated: 800,
+      putawayQty: 800,
+      available: 800,
+    };
     const html = renderToStaticMarkup(<ItemsPage />);
     expect(html).toContain("5 BOX(144)");
     expect(html).not.toContain("(5 BOX(144))");
@@ -225,7 +281,13 @@ it.each([true, false])(
   "keeps whole-number base quantities when no unit is nominated (table layout: %s)",
   (isTableLayout) => {
     mocks.isTableLayout = isTableLayout;
-    mocks.quantities = { onHand: 1000.75, allocated: 200, putawayQty: 350, available: 800 };
+    mocks.quantities = {
+      ...mocks.quantities,
+      onHand: 1000.75,
+      allocated: 200,
+      putawayQty: 350,
+      available: 800,
+    };
     const html = renderToStaticMarkup(<ItemsPage />);
     expect(html).toContain("1,000");
     expect(html).not.toContain("1000.75");

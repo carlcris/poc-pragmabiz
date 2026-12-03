@@ -99,21 +99,34 @@ symbol. Warehouse workflow labels use item-batch QR payloads containing only `it
 The Item Master export supports CSV, XLSX, and PDF formats. Each export uses the current search,
 category, status, warehouse, and business-unit scope filters. Export requests are bounded to 5,000
 filtered rows; users must narrow filters before exporting larger result sets. The Item Master list
-and export show open putaway quantity separately from available stock. The warehouse selector calls
+and export show open putaway quantity and **In Transit** separately from available stock.
+The transit quantity includes eligible supplier load lists currently marked `in_transit`, using each
+line's saved `load_list_qty × qty_per_unit` conversion. It is company-wide and does not change with
+the selected business unit or warehouse. A shipment leaves this quantity when marked Arrived; it
+does not represent the entire unreceived pipeline. The warehouse selector calls
 its business-unit-wide option **All Inventories**. That option aggregates warehouse inventory for the
 selected business unit and includes open putaway tasks that do not have a final warehouse yet. A
 specific warehouse filter includes only putaway tasks already assigned to that warehouse.
 
 **Phone layout**:
 Below 768px the Item Master list shows one stacked row per item instead of the table, keeping every
-column: name, Chinese name, code, category, and status, with On Hand, Allocated, Putaway Qty, and
-Available beneath. Tapping a row opens the item; **Edit** and **Delete** are in the row's **More**
+column: name, Chinese name, code, category, and status, with On Hand, Allocated, Putaway Qty,
+In Transit, and Available beneath. Tapping a row opens the item; **Edit** and **Delete** are in the row's **More**
 menu and keep their permission checks. Search stays visible beside a **Filters** button whose
 panel holds the category, warehouse, and status filters, an active-filter count, and **Clear All**.
 The pager scrolls with the list and uses labelled Previous and Next buttons; this pager applies to
 every list that uses the shared pagination bar. From 768px the table keeps a minimum height of
 about four rows, so short screens scroll the page instead of hiding the table. Server-side
 filtering and bounded pagination are unchanged.
+
+**In-transit breakdown**:
+Click a positive **In Transit** quantity in either list layout to open the item's
+company-wide shipment timeline. Shipment details load only when opened, in pages of 25, using the
+existing Stock In Transit arrivals API. The breakdown shows load lists, supplier, container,
+destination business unit, quantities, and estimated arrivals. Its summary includes shipments on
+other pages. Closing the dialog returns focus to the quantity that opened it. Load-list changes
+refresh the inventory and transit caches so arrivals and reversals update the quantity without a
+browser reload.
 
 **Quantity composition**:
 Click **On Hand** or **Available** in either inventory list layout to open a read-only breakdown
@@ -1000,7 +1013,7 @@ previous unit's rows and shows the table loading state until the selected unit's
 - `status`: `normal`, `low_stock`, `out_of_stock`, `overstock`, or `discontinued`.
 - `itemType`: optional item type. `isActive` applies to the non-stock item list.
 - `view=inventory`: lightweight stock-aware table response. Includes the nominated unit's display
-  label and conversion when configured. Omits pricing, custom fields, full unit option lists, and
+  label and conversion when configured, plus `inTransitCompanyQty`. Omits pricing, custom fields, full unit option lists, and
   barcode enrichment. Cannot be combined with exports, statistics,
   or `includeStock=false`.
 - Without `view`, existing full item-list consumers retain their pricing and barcode enrichment.
@@ -1009,12 +1022,22 @@ previous unit's rows and shows the table loading state until the selected unit's
   `capabilities.canViewTotalAvailableValue` controls the value card, and the server returns
   `totalAvailableValue: null` when access is denied. This request does not load pricing settings.
 - `exportMode=csv|xlsx|pdf`: full enriched export data, capped at 5,000 items. Larger exports
-  require narrower filters and return 413.
+  require narrower filters and return 413. Includes `inTransitCompanyQty`. Exports use the
+  `get_items_enhanced_export` invoker RPC, which returns one bounded JSON object containing the
+  rows and filtered count so the PostgREST table-response limit cannot truncate the export.
+  The API rejects incomplete export results instead of delivering a partial file.
 
-Rows remain scoped to the authenticated company and selected business unit/warehouse. The
-lightweight view uses the same stock RPC, filter semantics, and stock quantities as the full view.
-Its cache remains under the `items` query family so existing item/stock mutations and realtime
-invalidation refresh it.
+Inventory and export requests require Items view permission. Rows and warehouse stock remain
+scoped to the authenticated company and selected business unit/warehouse. `inTransitCompanyQty`
+is explicitly company-wide and preserves the existing Stock In Transit eligibility rules.
+The lightweight view uses the same stock RPC, filter semantics, and stock quantities as the full
+view. `get_items_enhanced_page` accepts `p_include_transit`, defaulting to `false`; inventory and
+export requests enable it. The RPC groups transit lines only for the bounded item page and joins
+one total per item, without an additional API or database request for the quantity. Callers that
+do not request transit receive `inTransitCompanyQty: null` in the full stock-aware response and
+skip the transit aggregation. This field is display-only; existing stock status filters and item
+ordering are unchanged. The inventory cache remains under the `items` query family and also
+refreshes when relevant load-list changes affect transit quantities.
 
 **Inventory view response**:
 
@@ -1027,11 +1050,13 @@ invalidation refresh it.
       "supplierCode": null,
       "name": "Widget ABC",
       "category": "Widgets",
+      "baseUnitCode": "PCS",
       "onHand": 12,
       "allocated": 2,
       "available": 10,
       "inventoryPreviewUnit": { "displayLabel": "BOX (5)", "qtyPerUnit": 5 },
       "putawayQty": 0,
+      "inTransitCompanyQty": 20,
       "reorderPoint": 5,
       "status": "normal"
     }
@@ -1041,7 +1066,8 @@ invalidation refresh it.
 ```
 
 `inventoryPreviewUnit` is `null` when the item has no eligible nominated option. The server looks up
-nominations for the returned page only.
+nominations for the returned page only. `baseUnitCode` labels the transit breakdown using the
+already-loaded base unit; an unset unit uses the translated base-unit label.
 
 #### PUT /api/items/[id]/unit-options/[unitOptionId]/inventory-preview
 

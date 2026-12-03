@@ -9,7 +9,9 @@ import { useMoveStock } from "./useMoveStock";
 import { useStartGRNReceiving, useSubmitGRN } from "./useGRNs";
 import { useDeleteLoadList, useUpdateLoadListStatus } from "./useLoadLists";
 import { useCreatePickList } from "./usePickLists";
+import { useDeleteSupplier } from "./useSuppliers";
 import {
+  ITEM_INVENTORY_QUERY_KEY,
   ITEMS_QUERY_KEY,
   PUTAWAY_TASKS_QUERY_KEY,
   STOCK_IN_TRANSIT_QUERY_KEY,
@@ -51,31 +53,49 @@ beforeEach(() => {
   state.unit = { currentBusinessUnit: { id: "unit-a" }, isLoading: false, isSwitching: false };
 });
 
-it("refreshes the active item summary and stales item arrivals after a load-list status change", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
-  });
-  state.client = client;
-  const itemSummary = [STOCK_IN_TRANSIT_QUERY_KEY, "company-a", "items", undefined, 25];
-  const itemArrivals = [STOCK_IN_TRANSIT_QUERY_KEY, "company-a", "arrivals", "item-a", 25];
-  const unrelated = [ITEMS_QUERY_KEY, { page: 1 }];
-  for (const key of [itemSummary, itemArrivals, unrelated]) client.setQueryData(key, "before");
-  const fetchSummary = vi.fn(async () => "after");
-  const observer = new QueryObserver(client, { queryKey: itemSummary, queryFn: fetchSummary });
-  const stop = observer.subscribe(() => {});
+it.each([useUpdateLoadListStatus, useDeleteSupplier])(
+  "%s refreshes active inventory and transit totals and stales later pages",
+  async (useMutationHook) => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+    });
+    state.client = client;
+    const itemSummary = [STOCK_IN_TRANSIT_QUERY_KEY, "company-a", "items", undefined, 25];
+    const itemArrivals = [STOCK_IN_TRANSIT_QUERY_KEY, "company-a", "arrivals", "item-a", 25];
+    const itemInventory = [...ITEM_INVENTORY_QUERY_KEY, "unit-a", { page: 1, limit: 10 }];
+    const inactiveInventory = [...ITEM_INVENTORY_QUERY_KEY, "unit-a", { page: 2, limit: 10 }];
+    const unrelated = [ITEMS_QUERY_KEY, { page: 1 }];
+    for (const key of [itemSummary, itemArrivals, unrelated]) client.setQueryData(key, "before");
+    for (const key of [itemInventory, inactiveInventory]) {
+      client.setQueryData(key, { data: [{ id: "item-a", inTransitCompanyQty: 750 }] });
+    }
+    const fetchSummary = vi.fn(async () => "after");
+    const observer = new QueryObserver(client, { queryKey: itemSummary, queryFn: fetchSummary });
+    const receivedInventory = { data: [{ id: "item-a", inTransitCompanyQty: 0 }] };
+    const fetchInventory = vi.fn(async () => receivedInventory);
+    const stop = observer.subscribe(() => {});
+    const stopInventory = new QueryObserver(client, {
+      queryKey: itemInventory,
+      queryFn: fetchInventory,
+    }).subscribe(() => {});
 
-  try {
-    useUpdateLoadListStatus();
-    await state.onSuccess!({}, { id: "load-list" });
-    await vi.waitFor(() => expect(client.getQueryData(itemSummary)).toBe("after"));
-    expect(fetchSummary).toHaveBeenCalledTimes(1);
-    expect(client.getQueryState(itemArrivals)?.isInvalidated).toBe(true);
-    expect(client.getQueryState(unrelated)?.isInvalidated).toBe(false);
-  } finally {
-    stop();
-    client.clear();
+    try {
+      useMutationHook();
+      await state.onSuccess!({}, { id: "load-list", data: { status: "arrived" } });
+      await vi.waitFor(() => expect(client.getQueryData(itemSummary)).toBe("after"));
+      expect(fetchSummary).toHaveBeenCalledTimes(1);
+      expect(client.getQueryData(itemInventory)).toEqual(receivedInventory);
+      expect(fetchInventory).toHaveBeenCalledTimes(1);
+      expect(client.getQueryState(inactiveInventory)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(itemArrivals)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(unrelated)?.isInvalidated).toBe(false);
+    } finally {
+      stop();
+      stopInventory();
+      client.clear();
+    }
   }
-});
+);
 
 it.each([
   usePostStockAdjustment,

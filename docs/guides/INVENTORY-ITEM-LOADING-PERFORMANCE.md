@@ -117,3 +117,28 @@ new category control uses the `w-48` preset and the refresh region uses `h-4`.
 The KB's list/category sections were updated. Older item-create/detail examples elsewhere in that
 KB still need a separate contract documentation audit. Temporary timing UI, benchmark routes,
 credential-bearing environment copies, and servers were removed after the measurements.
+
+## In-transit quantities follow-up
+
+The December 3, 2026 Item Master change adds **In Transit** to the inventory response.
+The timings above describe the earlier list implementation and are not measurements of this
+additional quantity.
+
+`get_items_enhanced_page` accepts the optional `p_include_transit` flag. Inventory requests enable
+it, and the function joins grouped supplier-shipment quantities only to the bounded item page.
+Other callers skip the transit work. The first search page retains its existing bounded candidate
+ranking behavior, so the database can calculate up to 100 candidates before the API selects the
+displayed rows. No additional browser or database request is made for the list quantity. The
+shipment timeline is requested separately only when opened.
+
+Exports use `get_items_enhanced_export`, a scalar JSONB wrapper around the same inventory function.
+This preserves one statement snapshot and the documented 5,000-item bound without changing the
+global PostgREST table-row ceiling. Authenticated HTTP probes verified complete 1,100- and
+5,000-row responses and an explicit over-limit result at 5,001. Temporary probe records were
+removed after validation.
+
+Authenticated execution plans verified that disabled transit skips the additional source reads
+and enabled transit joins the bounded page without per-item requests. Repeated local timings
+varied substantially while other work ran; they do not establish a latency improvement or
+production p95. No RLS policies were changed. CSV and XLSX retain localized text; the existing
+jsPDF Helvetica font still does not support Chinese glyphs in PDF exports.

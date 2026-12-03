@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { suppliersApi } from "@/lib/api/suppliers";
+import { STOCK_IN_TRANSIT_QUERY_PREFIXES } from "@/hooks/queryKeys";
 import { useBusinessUnitStore } from "@/stores/businessUnitStore";
 import type {
   SupplierFilters,
@@ -65,8 +66,13 @@ export function useDeleteSupplier() {
 
   return useMutation({
     mutationFn: (id: string) => suppliersApi.deleteSupplier(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [SUPPLIERS_QUERY_KEY] });
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: [SUPPLIERS_QUERY_KEY] }),
+        ...STOCK_IN_TRANSIT_QUERY_PREFIXES.map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey })
+        ),
+      ]);
     },
   });
 }

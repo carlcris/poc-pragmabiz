@@ -6,12 +6,13 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   from: vi.fn(),
   capabilities: vi.fn(),
+  permission: vi.fn(),
   allowed: false,
 }));
 vi.mock("@/lib/activity-logging/route-activity-logger", () => ({
   withActivityLogging: (handler: unknown) => handler,
 }));
-vi.mock("@/lib/auth", () => ({ requirePermission: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ requirePermission: mocks.permission }));
 vi.mock("@/lib/auth/requestContext", () => ({ requireRequestContext: mocks.context }));
 vi.mock("@/services/permissions/permissionResolver", () => ({
   getUserCapabilities: mocks.capabilities,
@@ -29,6 +30,7 @@ const row = {
   allocated: 2,
   available: 6,
   putaway_qty: 1,
+  in_transit_company_qty: 125.5,
   reorder_point: 3,
   status: "normal",
   total_count: 81,
@@ -38,6 +40,7 @@ const row = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.allowed = false;
+  mocks.permission.mockResolvedValue(null);
   mocks.context.mockResolvedValue({
     supabase: { rpc: mocks.rpc, from: mocks.from },
     companyId: "company",
@@ -71,7 +74,10 @@ const mockInventoryPreviewRead = (
 
 it("returns nominated options alongside stock and only enriches the current page", async () => {
   mocks.rpc.mockResolvedValue({
-    data: [row, { ...row, id: "second-item", item_code: "SECOND" }],
+    data: [
+      row,
+      { ...row, id: "second-item", item_code: "SECOND", uom_code: null, in_transit_company_qty: 0 },
+    ],
     error: null,
   });
   const query = mockInventoryPreviewRead([
@@ -84,21 +90,33 @@ it("returns nominated options alongside stock and only enriches the current page
   const body = await response.json();
   expect(body.data[0]).toMatchObject({
     id: "item",
+    baseUnitCode: "PCS",
     onHand: 8,
     allocated: 2,
     available: 6,
     putawayQty: 1,
+    inTransitCompanyQty: 125.5,
     inventoryPreviewUnit: { displayLabel: "BOX (50 PCS)", qtyPerUnit: 50 },
   });
   expect(body.data[1].inventoryPreviewUnit).toBeNull();
+  expect(body.data[1].inTransitCompanyQty).toBe(0);
+  expect(body.data[1].baseUnitCode).toBe("");
   expect(body.data[0]).not.toHaveProperty("baseUomCode");
   expect(body.data[0]).not.toHaveProperty("purchasePrice");
   expect(body.data[0]).not.toHaveProperty("customFields");
   expect(body.pagination).toEqual({ page: 2, limit: 10, total: 81, totalPages: 9 });
   expect(mocks.rpc).toHaveBeenCalledWith(
     "get_items_enhanced_page",
-    expect.objectContaining({ p_business_unit_id: "unit", p_page: 2, p_limit: 10 })
+    expect.objectContaining({
+      p_business_unit_id: "unit",
+      p_company_id: "company",
+      p_page: 2,
+      p_limit: 10,
+      p_include_transit: true,
+    })
   );
+  expect(mocks.rpc).toHaveBeenCalledTimes(1);
+  expect(mocks.permission).toHaveBeenCalledExactlyOnceWith("items", "view");
   expect(mocks.from).toHaveBeenCalledExactlyOnceWith("item_unit_options");
   expect(query.in).toHaveBeenCalledExactlyOnceWith("item_id", ["item", "second-item"]);
   expect(query.eq).toHaveBeenCalledWith("company_id", "company");
@@ -131,6 +149,10 @@ it("enriches only the returned item after first-page search ranking", async () =
     { id: "item", inventoryPreviewUnit: { displayLabel: "Small carton", qtyPerUnit: 2.5 } },
   ]);
   expect(query.in).toHaveBeenCalledExactlyOnceWith("item_id", ["item"]);
+  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+    "get_items_enhanced_page",
+    expect.objectContaining({ p_limit: 100, p_include_transit: true })
+  );
 });
 
 it("skips the unit option read when the inventory page is empty", async () => {
@@ -158,6 +180,11 @@ it.each([false, true])(
     expect(body.statistics.totalAvailableValue).toBe(allowed ? 123 : null);
     expect(body.capabilities.canViewTotalAvailableValue).toBe(allowed);
     expect(mocks.from).not.toHaveBeenCalled();
+    expect(mocks.permission).not.toHaveBeenCalled();
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+      "get_items_enhanced_stats",
+      expect.not.objectContaining({ p_include_transit: expect.anything() })
+    );
   }
 );
 it.each(["includeStock=false", "includeStats=true", "statsOnly=true", "exportMode=csv"])(
@@ -177,10 +204,41 @@ it("preserves authentication failure", async () => {
   expect(mocks.rpc).not.toHaveBeenCalled();
 });
 
-it.each(["", "&exportMode=csv"])(
-  "keeps pricing enrichment for the full contract %s",
-  async (suffix) => {
-    mocks.rpc.mockResolvedValue({ data: [{ ...row, sales_price: 10 }], error: null });
+it.each([
+  "exportMode=csv&includeStock=false",
+  "exportMode=xlsx&includeStock=false",
+  "exportMode=pdf&includeStock=false",
+  "exportMode=csv&statsOnly=true",
+  "exportMode=xlsx&statsOnly=true",
+  "exportMode=pdf&statsOnly=true",
+  "exportMode=xml",
+  "exportMode=",
+])("rejects invalid stock export contracts: %s", async (params) => {
+  const response = await GET(new NextRequest(`http://localhost/api/items?${params}`));
+  expect(response.status).toBe(400);
+  expect(mocks.permission).not.toHaveBeenCalled();
+  expect(mocks.rpc).not.toHaveBeenCalled();
+  expect(mocks.from).not.toHaveBeenCalled();
+});
+
+it.each([
+  { suffix: "", count: 1 },
+  { suffix: "&exportMode=csv", count: 501 },
+  { suffix: "&exportMode=xlsx", count: 1001 },
+  { suffix: "&exportMode=pdf", count: 5000 },
+])(
+  "keeps full pricing and transit expansion for $suffix ($count rows)",
+  async ({ suffix, count }) => {
+    const rows = Array.from({ length: count }, (_, index) => ({
+      ...row,
+      id: index === 0 ? "item" : `item-${index}`,
+      sales_price: 10,
+      total_count: count,
+    }));
+    mocks.rpc.mockResolvedValue({
+      data: suffix ? { rows, total_count: count } : rows,
+      error: null,
+    });
     mocks.from.mockImplementation((table: string) => {
       let setting = "";
       const builder = {
@@ -230,8 +288,100 @@ it.each(["", "&exportMode=csv"])(
       purchasePrice: 99,
       listPrice: 25,
       customFields: { large: "unused" },
+      inTransitCompanyQty: suffix ? 125.5 : null,
     });
+    expect(body.data).toHaveLength(count);
     expect(body.data[0].priceTiers).toHaveLength(1);
     expect(mocks.from).toHaveBeenCalledWith("item_unit_options");
+    if (suffix) {
+      expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("get_items_enhanced_export", {
+        p_company_id: "company",
+        p_business_unit_id: "unit",
+        p_search: null,
+        p_category_id: null,
+        p_warehouse_id: null,
+        p_item_type: null,
+        p_status: null,
+      });
+    } else {
+      expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+        "get_items_enhanced_page",
+        expect.objectContaining({ p_include_transit: false, p_limit: 10 })
+      );
+    }
+    expect(mocks.permission).toHaveBeenCalledTimes(suffix ? 1 : 0);
+  }
+);
+
+it.each(["view=inventory", "exportMode=csv", "exportMode=xlsx", "exportMode=pdf"])(
+  "rejects transit-bearing requests without items.view: %s",
+  async (params) => {
+    mocks.permission.mockResolvedValue(new Response(null, { status: 403 }));
+    const response = await GET(new NextRequest(`http://localhost/api/items?${params}`));
+    expect(response.status).toBe(403);
+    expect(mocks.permission).toHaveBeenCalledExactlyOnceWith("items", "view");
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.from).not.toHaveBeenCalled();
+    expect(mocks.capabilities).not.toHaveBeenCalled();
+  }
+);
+
+it("refuses exports exceeding 5000 rows before further enrichment", async () => {
+  mocks.rpc.mockResolvedValue({ data: { rows: [], total_count: 5001 }, error: null });
+  const response = await GET(new NextRequest("http://localhost/api/items?exportMode=csv"));
+  expect(response.status).toBe(413);
+  expect(mocks.from).not.toHaveBeenCalled();
+});
+
+it("returns an empty export with zero count", async () => {
+  mocks.rpc.mockResolvedValue({ data: { rows: [], total_count: 0 }, error: null });
+  // Empty exports must not need pricing or unit-option enrichment.
+  const response = await GET(new NextRequest("http://localhost/api/items?exportMode=csv"));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    data: [],
+    pagination: { page: 1, limit: 5000, total: 0, totalPages: 0 },
+  });
+});
+
+it.each([
+  null,
+  [],
+  { rows: [], total_count: "0" },
+  { rows: [], total_count: -1 },
+  { rows: [], total_count: 1.5 },
+  { rows: [], total_count: 1001 },
+  { rows: [null], total_count: 1 },
+  { rows: [{ id: "item" }], total_count: 5001 },
+])("fails safely for malformed or incomplete export envelopes: %j", async (data) => {
+  mocks.rpc.mockResolvedValue({ data, error: null });
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const response = await GET(new NextRequest("http://localhost/api/items?exportMode=csv"));
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Failed to fetch items" });
+    expect(mocks.from).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it.each([null, undefined, "invalid"])(
+  "fails safely instead of inventing a transit zero for an invalid RPC field: %s",
+  async (quantity) => {
+    mocks.rpc.mockResolvedValue({
+      data: [{ ...row, in_transit_company_qty: quantity }],
+      error: null,
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const response = await GET(new NextRequest("http://localhost/api/items?view=inventory"));
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: "Failed to fetch items" });
+      expect(log).toHaveBeenCalled();
+      expect(mocks.from).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   }
 );

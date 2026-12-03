@@ -4,9 +4,11 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase/client";
 import { useAuthStore } from "@/stores/authStore";
 
+export type RealtimeQueryKey = string | readonly string[];
+
 type RealtimeInvalidationOptions = {
   tables: string[];
-  queryKeys: string[];
+  queryKeys: readonly RealtimeQueryKey[];
   schema?: string;
   enabled?: boolean;
   debounceMs?: number;
@@ -150,9 +152,9 @@ export const useRealtimeQueryInvalidation = ({
   const tablesRef = useRef(tables);
   const queryKeysRef = useRef(queryKeys);
   const tablesKey = stableJoin(tables);
-  const queryKeysKey = stableJoin(queryKeys);
+  const queryKeysKey = JSON.stringify(queryKeys);
   const hasTables = tablesKey.length > 0;
-  const hasQueryKeys = queryKeysKey.length > 0;
+  const hasQueryKeys = queryKeys.length > 0;
   const shouldSubscribe =
     enabled &&
     isAuthenticated &&
@@ -175,7 +177,9 @@ export const useRealtimeQueryInvalidation = ({
       const auth = useAuthStore.getState();
       if (!auth.isAuthenticated || auth.isLoggingOut) return;
       for (const queryKey of queryKeysRef.current) {
-        queryClient.invalidateQueries({ queryKey: [queryKey] });
+        queryClient.invalidateQueries({
+          queryKey: typeof queryKey === "string" ? [queryKey] : queryKey,
+        });
       }
     };
 

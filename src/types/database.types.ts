@@ -12812,11 +12812,24 @@ export type Database = {
         };
         Returns: Json;
       };
+      get_items_enhanced_export: {
+        Args: {
+          p_business_unit_id?: string;
+          p_category_id?: string;
+          p_company_id: string;
+          p_item_type?: string;
+          p_search?: string;
+          p_status?: string;
+          p_warehouse_id?: string;
+        };
+        Returns: Json;
+      };
       get_items_enhanced_page: {
         Args: {
           p_business_unit_id?: string;
           p_category_id?: string;
           p_company_id: string;
+          p_include_transit?: boolean;
           p_item_type?: string;
           p_limit?: number;
           p_page?: number;
@@ -12834,6 +12847,7 @@ export type Database = {
           image_url: string;
           import_cost: number;
           import_currency: string;
+          in_transit_company_qty: number;
           is_active: boolean;
           item_code: string;
           item_name: string;

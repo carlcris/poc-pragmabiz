@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api";
-import { ITEMS_QUERY_KEY } from "@/hooks/queryKeys";
+import { ITEM_INVENTORY_QUERY_KEY } from "@/hooks/queryKeys";
 import { useRealtimeDomainInvalidation } from "@/hooks/useRealtimeDomainInvalidation";
 import { useBusinessUnitStore } from "@/stores/businessUnitStore";
 import type { ItemInventoryResponse, ItemInventoryRow } from "@/types/item-inventory";
@@ -18,8 +18,9 @@ type InventoryItemsFilters = {
 export function useInventoryItems({ enabled, ...filters }: InventoryItemsFilters) {
   const businessUnitId = useBusinessUnitStore((state) => state.currentBusinessUnit?.id);
   useRealtimeDomainInvalidation("stock", { enabled });
+  useRealtimeDomainInvalidation("stockInTransit", { enabled });
   return useQuery({
-    queryKey: [ITEMS_QUERY_KEY, "inventory", businessUnitId, filters] as const,
+    queryKey: [...ITEM_INVENTORY_QUERY_KEY, businessUnitId, filters] as const,
     enabled,
     queryFn: () => {
       const params = new URLSearchParams({
