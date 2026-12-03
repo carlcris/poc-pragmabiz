@@ -12869,6 +12869,23 @@ export type Database = {
           total_count: number;
         }[];
       };
+      get_load_list_status_summary: {
+        Args: {
+          p_as_of_date: string;
+          p_business_unit_id: string;
+          p_company_id: string;
+          p_destination_business_unit_id?: string;
+          p_end_date?: string;
+          p_search?: string;
+          p_start_date?: string;
+          p_supplier_id?: string;
+        };
+        Returns: {
+          late_load_list_count: number;
+          load_list_count: number;
+          load_list_status: string;
+        }[];
+      };
       get_location_mapped_ancestor: {
         Args: { p_company_id: string; p_location_id: string };
         Returns: {

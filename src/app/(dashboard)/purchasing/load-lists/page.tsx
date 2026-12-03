@@ -1,51 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import {
-  Plus,
-  Search,
-  Pencil,
-  Filter,
-  Package,
-  Trash2,
-  MoreVertical,
-  XCircle,
-  CheckCircle2,
-} from "lucide-react";
+import { CalendarDays, List, Package, Plus, Search, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
-import { useLoadLists, useDeleteLoadList, useUpdateLoadListStatus } from "@/hooks/useLoadLists";
+import {
+  useLoadListSchedule,
+  useLoadLists,
+  useDeleteLoadList,
+  useUpdateLoadListStatus,
+} from "@/hooks/useLoadLists";
 import { useResourcePermissions } from "@/hooks/usePermissions";
-import { useSuppliers } from "@/hooks/useSuppliers";
 import { RESOURCES } from "@/constants/resources";
 import { BusinessUnitSelect } from "@/components/business-units/BusinessUnitSelect";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ClientOnly } from "@/components/shared/ClientOnly";
-import { StatusText } from "@/components/shared/StatusText";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -58,34 +30,40 @@ import {
 } from "@/components/ui/alert-dialog";
 import { DataTablePagination } from "@/components/shared/DataTablePagination";
 import { EmptyStatePanel } from "@/components/shared/EmptyStatePanel";
-import type { LoadList, LoadListStatus } from "@/types/load-list";
+import {
+  LOAD_LIST_SCHEDULE_GROUP_PAGE_SIZE,
+  defaultLoadListScheduleGroupLimits,
+} from "@/lib/load-lists/schedule-groups";
+import { cn } from "@/lib/utils";
+import type { LoadList, LoadListScheduleGroupKey } from "@/types/load-list";
+import type { Supplier } from "@/types/supplier";
+import { LoadListLoadError } from "./LoadListLoadError";
+import { LoadListRowActions } from "./LoadListRowActions";
+import { LoadListScheduleView } from "./LoadListScheduleView";
+import { LoadListStatusSelect, type LoadListStatusFilter } from "./LoadListStatusSelect";
+import { LoadListSupplierFilter } from "./LoadListSupplierFilter";
+import { LoadListTable } from "./LoadListTable";
+import { OPEN_LOAD_LIST_STATUSES } from "./load-list-status-presentation";
 
-const formatLoadListCurrency = (amount: number, currencyCode: string, locale: string) => {
-  try {
-    return new Intl.NumberFormat(locale, {
-      style: "currency",
-      currency: currencyCode,
-      currencyDisplay: "narrowSymbol",
-    }).format(amount);
-  } catch {
-    return `${currencyCode} ${amount.toLocaleString(locale, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
-  }
-};
+type LoadListDisplayMode = "schedule" | "table";
+
+// The schedule groups open load lists by arrival and leaves cancelled ones to the table.
+const SCHEDULE_EXCLUDED_STATUSES = ["cancelled"] as const;
 
 export default function LoadListsPage() {
   const t = useTranslations("loadListsPage");
   const locale = useLocale();
   const router = useRouter();
+  const [displayMode, setDisplayMode] = useState<LoadListDisplayMode>("schedule");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [supplierFilter, setSupplierFilter] = useState<string>("all");
+  const [groupLimits, setGroupLimits] = useState(defaultLoadListScheduleGroupLimits);
+  const [statusFilter, setStatusFilter] = useState<LoadListStatusFilter>("all");
+  const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
   const [destinationBusinessUnitFilter, setDestinationBusinessUnitFilter] = useState("");
+  // Each dialog keeps its load list after closing so the closing animation still names it.
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [llToDelete, setLLToDelete] = useState<LoadList | null>(null);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
@@ -101,93 +79,72 @@ export default function LoadListsPage() {
     canDelete: canDeleteLoadLists,
   } = useResourcePermissions(RESOURCES.LOAD_LISTS);
 
-  const { data, isLoading, error } = useLoadLists({
+  const isScheduleMode = displayMode === "schedule";
+  const sharedFilters = {
     search,
-    status: statusFilter !== "all" ? (statusFilter as LoadListStatus) : undefined,
-    supplierId: supplierFilter !== "all" ? supplierFilter : undefined,
+    status: statusFilter,
+    supplierId: selectedSupplier?.id,
     destinationBusinessUnitId: destinationBusinessUnitFilter || undefined,
-    page,
-    limit: pageSize,
-  });
-  const canViewTotalAmount = data?.capabilities?.canViewTotalAmount === true;
+  };
+  const tableQuery = useLoadLists(
+    { ...sharedFilters, page, limit: pageSize, includeStatusSummary: true },
+    !isScheduleMode
+  );
+  const scheduleQuery = useLoadListSchedule({ ...sharedFilters, groupLimits }, isScheduleMode);
+  const activeQuery = isScheduleMode ? scheduleQuery : tableQuery;
+  const statusSummary = activeQuery.data?.statusSummary;
+  const canViewTotalAmount = activeQuery.data?.capabilities?.canViewTotalAmount === true;
 
-  const { data: suppliersData } = useSuppliers({ page: 1, limit: 50 });
-  const suppliers = useMemo(() => suppliersData?.data || [], [suppliersData?.data]);
+  // Any filter change starts the table at page 1 and each schedule group at one page.
+  const resetPaging = () => {
+    setPage(1);
+    setGroupLimits(defaultLoadListScheduleGroupLimits());
+  };
 
+  const trimmedSearchInput = searchInput.trim();
   useEffect(() => {
+    if (trimmedSearchInput === search) return;
+
     const timeout = window.setTimeout(() => {
-      setSearch(searchInput.trim());
+      setSearch(trimmedSearchInput);
       setPage(1);
+      setGroupLimits(defaultLoadListScheduleGroupLimits());
     }, 400);
 
     return () => window.clearTimeout(timeout);
-  }, [searchInput]);
+  }, [trimmedSearchInput, search]);
 
-  const formatDate = (value?: string | null) => {
-    if (!value) return t("noValue");
-    return new Intl.DateTimeFormat(locale, {
+  const formatDate = (value: string) =>
+    new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "2-digit" }).format(
+      new Date(value)
+    );
+
+  // Arrival and business dates are calendar dates; UTC keeps them on their day.
+  const formatCalendarDate = (value: string) =>
+    new Intl.DateTimeFormat(locale, {
       year: "numeric",
       month: "short",
       day: "2-digit",
+      timeZone: "UTC",
     }).format(new Date(value));
-  };
 
-  const getStatusBadge = (status: LoadListStatus) => {
-    switch (status) {
-      case "draft":
-        return <StatusText tone="muted">{t("draft")}</StatusText>;
-      case "confirmed":
-        return <StatusText tone="blue">{t("confirmed")}</StatusText>;
-      case "in_transit":
-        return <StatusText tone="purple">{t("inTransit")}</StatusText>;
-      case "arrived":
-        return <StatusText tone="indigo">{t("arrived")}</StatusText>;
-      case "receiving":
-        return <StatusText tone="amber">{t("receiving")}</StatusText>;
-      case "pending_approval":
-        return <StatusText tone="yellow">{t("pendingApproval")}</StatusText>;
-      case "received":
-        return <StatusText tone="green">{t("received")}</StatusText>;
-      case "cancelled":
-        return <StatusText tone="red">{t("cancelled")}</StatusText>;
-      default:
-        return <StatusText>{status}</StatusText>;
+  const handleDisplayModeChange = (mode: LoadListDisplayMode) => {
+    if (mode === displayMode) return;
+    if (mode === "schedule" && statusFilter === "cancelled") {
+      setStatusFilter("all");
     }
+    setDisplayMode(mode);
+    resetPaging();
   };
 
-  const handleCreateLL = () => {
-    router.push("/purchasing/load-lists/new");
-  };
+  const handleOpenLL = (ll: LoadList) => router.push(`/purchasing/load-lists/${ll.id}`);
+  const handleEditLL = (ll: LoadList) => router.push(`/purchasing/load-lists/${ll.id}/edit`);
 
-  const handleEditLL = (ll: LoadList) => {
-    router.push(`/purchasing/load-lists/${ll.id}/edit`);
-  };
-
-  const handleViewLL = (ll: LoadList) => {
-    router.push(`/purchasing/load-lists/${ll.id}`);
-  };
-
-  const handleDeleteLL = (ll: LoadList) => {
-    setLLToDelete(ll);
-    setDeleteDialogOpen(true);
-  };
-
-  const handleCancelLL = (ll: LoadList) => {
-    setLLToCancel(ll);
-    setCancelDialogOpen(true);
-  };
-
-  const handleConfirmLL = (ll: LoadList) => {
-    setLLToConfirm(ll);
-    setConfirmDialogOpen(true);
-  };
-
-  const canCancelLL = (ll: LoadList) =>
-    ll.status !== "cancelled" &&
-    ll.status !== "received" &&
-    ll.status !== "arrived" &&
-    ll.status !== "receiving" &&
-    ll.status !== "pending_approval";
+  const handleShowMore = (group: LoadListScheduleGroupKey) =>
+    setGroupLimits((current) => ({
+      ...current,
+      [group]: current[group] + LOAD_LIST_SCHEDULE_GROUP_PAGE_SIZE,
+    }));
 
   const confirmDelete = async () => {
     if (!llToDelete) return;
@@ -196,7 +153,6 @@ export default function LoadListsPage() {
       await deleteMutation.mutateAsync(llToDelete.id);
       toast.success(t("deleteSuccess"));
       setDeleteDialogOpen(false);
-      setLLToDelete(null);
     } catch (err) {
       console.error("Failed to delete load list:", err);
       toast.error(t("deleteError"));
@@ -209,13 +165,10 @@ export default function LoadListsPage() {
     try {
       await updateStatusMutation.mutateAsync({
         id: llToCancel.id,
-        data: {
-          status: "cancelled",
-        },
+        data: { status: "cancelled" },
       });
       toast.success(t("cancelSuccess"));
       setCancelDialogOpen(false);
-      setLLToCancel(null);
     } catch (err) {
       console.error("Failed to cancel load list:", err);
       toast.error(t("cancelError"));
@@ -228,103 +181,165 @@ export default function LoadListsPage() {
     try {
       await updateStatusMutation.mutateAsync({
         id: llToConfirm.id,
-        data: {
-          status: "confirmed",
-        },
+        data: { status: "confirmed" },
       });
       toast.success(t("confirmSuccess"));
       setConfirmDialogOpen(false);
-      setLLToConfirm(null);
     } catch (err) {
       console.error("Failed to confirm load list:", err);
       toast.error(t("confirmError"));
     }
   };
 
+  const renderRowActions = (ll: LoadList) => (
+    <LoadListRowActions
+      loadList={ll}
+      canEdit={canEditLoadLists}
+      canDelete={canDeleteLoadLists}
+      isStatusUpdating={updateStatusMutation.isPending}
+      isDeleting={deleteMutation.isPending}
+      onEdit={handleEditLL}
+      onConfirm={(loadList) => {
+        setLLToConfirm(loadList);
+        setConfirmDialogOpen(true);
+      }}
+      onCancel={(loadList) => {
+        setLLToCancel(loadList);
+        setCancelDialogOpen(true);
+      }}
+      onDelete={(loadList) => {
+        setLLToDelete(loadList);
+        setDeleteDialogOpen(true);
+      }}
+    />
+  );
+
+  const openLoadListCount = statusSummary
+    ? OPEN_LOAD_LIST_STATUSES.reduce((total, status) => total + statusSummary.counts[status], 0)
+    : 0;
+  const hasActiveFilters =
+    statusFilter !== "all" ||
+    Boolean(search) ||
+    Boolean(selectedSupplier) ||
+    Boolean(destinationBusinessUnitFilter);
+  const tableRows = tableQuery.data?.data ?? [];
+  const tablePagination = tableQuery.data?.pagination;
+
+  const displayModes = [
+    { mode: "schedule" as const, label: t("scheduleView"), icon: CalendarDays },
+    { mode: "table" as const, label: t("tableView"), icon: List },
+  ];
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-4 md:h-full">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <h1 className="whitespace-nowrap text-lg font-semibold tracking-tight sm:text-xl">
             {t("title")}
           </h1>
-          <p className="whitespace-nowrap text-xs text-muted-foreground sm:text-sm">
-            {t("subtitle")}
-          </p>
+          <p className="text-xs text-muted-foreground sm:text-sm">{t("subtitle")}</p>
         </div>
-        {canCreateLoadLists && (
-          <Button onClick={handleCreateLL} className="w-full flex-shrink-0 sm:w-auto">
-            <Plus className="mr-2 h-4 w-4" />
-            {t("createAction")}
-          </Button>
-        )}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+          <div aria-label={t("summaryLabel")} className="min-h-5 text-sm tabular-nums">
+            {activeQuery.isLoading ? (
+              <Skeleton className="h-5 w-48" />
+            ) : statusSummary ? (
+              <p className="flex flex-wrap gap-x-2 text-muted-foreground">
+                <span>{t("loadListCount", { count: statusSummary.total })}</span>
+                <span aria-hidden="true">·</span>
+                <span>{t("openLoadListCount", { count: openLoadListCount })}</span>
+                <span aria-hidden="true">·</span>
+                <span
+                  className={
+                    statusSummary.lateCount > 0
+                      ? "font-medium text-red-700 dark:text-red-400"
+                      : undefined
+                  }
+                >
+                  {t("lateLoadListCount", { count: statusSummary.lateCount })}
+                </span>
+              </p>
+            ) : null}
+          </div>
+          {canCreateLoadLists && (
+            <Button
+              onClick={() => router.push("/purchasing/load-lists/new")}
+              className="w-full flex-shrink-0 sm:w-auto"
+            >
+              <Plus aria-hidden="true" className="mr-2 h-4 w-4" />
+              {t("createAction")}
+            </Button>
+          )}
+        </div>
       </div>
 
-      <div className="space-y-4">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row">
-          <div className="relative w-full sm:flex-1">
-            <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+      <section
+        aria-label={t("listLabel")}
+        className="flex flex-col overflow-hidden rounded-lg border bg-card md:min-h-0 md:flex-1"
+      >
+        <div className="flex shrink-0 flex-col gap-2 border-b p-3 sm:flex-row sm:flex-wrap sm:items-center">
+          <div
+            role="group"
+            aria-label={t("displayModeLabel")}
+            className="inline-flex shrink-0 gap-0.5 self-start rounded-md bg-muted p-1"
+          >
+            {displayModes.map(({ mode, label, icon: Icon }) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={displayMode === mode}
+                onClick={() => handleDisplayModeChange(mode)}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-sm px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  displayMode === mode && "bg-background text-foreground shadow-sm"
+                )}
+              >
+                <Icon aria-hidden="true" className="h-4 w-4" />
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="relative w-full sm:min-w-56 sm:flex-1">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-2.5 top-3 h-4 w-4 text-muted-foreground"
+            />
             <Input
+              type="search"
+              aria-label={t("searchLabel")}
               placeholder={t("searchPlaceholder")}
               value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              className="pl-8"
+              onChange={(event) => setSearchInput(event.target.value)}
+              className="bg-background pl-8"
             />
           </div>
-          <ClientOnly fallback={<Skeleton className="h-10 w-full sm:w-[200px]" />}>
-            <Select
+          <ClientOnly fallback={<Skeleton className="h-10 w-full sm:w-52" />}>
+            <LoadListStatusSelect
               value={statusFilter}
-              onValueChange={(value) => {
-                setStatusFilter(value);
-                setPage(1);
+              onValueChange={(status) => {
+                setStatusFilter(status);
+                resetPaging();
               }}
-            >
-              <SelectTrigger className="w-full sm:w-[200px]">
-                <Filter className="mr-2 h-4 w-4" />
-                <SelectValue placeholder={t("statusPlaceholder")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("allStatus")}</SelectItem>
-                <SelectItem value="draft">{t("draft")}</SelectItem>
-                <SelectItem value="confirmed">{t("confirmed")}</SelectItem>
-                <SelectItem value="in_transit">{t("inTransit")}</SelectItem>
-                <SelectItem value="arrived">{t("arrived")}</SelectItem>
-                <SelectItem value="receiving">{t("receiving")}</SelectItem>
-                <SelectItem value="pending_approval">{t("pendingApproval")}</SelectItem>
-                <SelectItem value="received">{t("received")}</SelectItem>
-                <SelectItem value="cancelled">{t("cancelled")}</SelectItem>
-              </SelectContent>
-            </Select>
+              statusSummary={statusSummary}
+              excludedStatuses={isScheduleMode ? SCHEDULE_EXCLUDED_STATUSES : undefined}
+            />
           </ClientOnly>
-          <ClientOnly fallback={<Skeleton className="h-10 w-full sm:w-[200px]" />}>
-            <Select
-              value={supplierFilter}
-              onValueChange={(value) => {
-                setSupplierFilter(value);
-                setPage(1);
+          <ClientOnly fallback={<Skeleton className="h-10 w-full sm:w-56" />}>
+            <LoadListSupplierFilter
+              selectedSupplier={selectedSupplier}
+              onSupplierChange={(supplier) => {
+                setSelectedSupplier(supplier);
+                resetPaging();
               }}
-            >
-              <SelectTrigger className="w-full sm:w-[200px]">
-                <Filter className="mr-2 h-4 w-4" />
-                <SelectValue placeholder={t("supplierPlaceholder")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("allSuppliers")}</SelectItem>
-                {suppliers.map((supplier) => (
-                  <SelectItem key={supplier.id} value={supplier.id}>
-                    {supplier.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            />
           </ClientOnly>
-          <ClientOnly fallback={<Skeleton className="h-10 w-full sm:w-[200px]" />}>
-            <div className="flex w-full gap-2 sm:w-64">
+          <ClientOnly fallback={<Skeleton className="h-10 w-full sm:w-56" />}>
+            <div className="flex w-full gap-2 sm:w-56">
               <BusinessUnitSelect
                 value={destinationBusinessUnitFilter}
                 onValueChange={(value) => {
                   setDestinationBusinessUnitFilter(value);
-                  setPage(1);
+                  resetPaging();
                 }}
                 labelVariant="warehouse"
                 buttonClassName="h-10"
@@ -338,287 +353,70 @@ export default function LoadListsPage() {
                   aria-label={t("clearDestinationBusinessUnit")}
                   onClick={() => {
                     setDestinationBusinessUnitFilter("");
-                    setPage(1);
+                    resetPaging();
                   }}
                 >
-                  <XCircle className="h-4 w-4" />
+                  <XCircle aria-hidden="true" className="h-4 w-4" />
                 </Button>
               )}
             </div>
           </ClientOnly>
         </div>
 
-        {isLoading ? (
-          <div className="max-h-[calc(100vh-400px)] overflow-y-auto rounded-md border">
-            <Table>
-              <TableHeader className="sticky top-0 z-10 bg-background">
-                <TableRow>
-                  <TableHead>{t("llNumber")}</TableHead>
-                  <TableHead>{t("supplier")}</TableHead>
-                  <TableHead>{t("destinationBusinessUnit")}</TableHead>
-                  <TableHead>{t("containerSeal")}</TableHead>
-                  <TableHead>{t("batch")}</TableHead>
-                  {canViewTotalAmount && (
-                    <TableHead className="text-right">{t("totalAmount")}</TableHead>
-                  )}
-                  <TableHead>{t("arrivalDate")}</TableHead>
-                  <TableHead className="text-center">{t("status")}</TableHead>
-                  <TableHead>{t("createdBy")}</TableHead>
-                  <TableHead className="text-right">{t("actions")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {[...Array(8)].map((_, i) => (
-                  <TableRow key={i}>
-                    <TableCell>
-                      <Skeleton className="h-4 w-24" />
-                    </TableCell>
-                    <TableCell>
-                      <Skeleton className="h-4 w-28" />
-                    </TableCell>
-                    <TableCell>
-                      <Skeleton className="h-4 w-24" />
-                    </TableCell>
-                    <TableCell>
-                      <Skeleton className="h-4 w-28" />
-                    </TableCell>
-                    <TableCell>
-                      <Skeleton className="h-4 w-20" />
-                    </TableCell>
-                    {canViewTotalAmount && (
-                      <TableCell className="text-right">
-                        <Skeleton className="ml-auto h-4 w-20" />
-                      </TableCell>
-                    )}
-                    <TableCell>
-                      <Skeleton className="h-4 w-24" />
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Skeleton className="mx-auto h-5 w-20 rounded-full" />
-                    </TableCell>
-                    <TableCell>
-                      <Skeleton className="h-4 w-24" />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-2">
-                        <Skeleton className="h-8 w-8" />
-                        <Skeleton className="h-8 w-8" />
-                        <Skeleton className="h-8 w-8" />
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        ) : error ? (
-          <div className="py-8 text-center text-destructive">{t("loadError")}</div>
-        ) : !data?.data || data.data.length === 0 ? (
-          <EmptyStatePanel
-            icon={Package}
-            title={t("emptyTitle")}
-            description={t("emptyDescription")}
-          />
-        ) : (
-          <>
-            <div className="max-h-[calc(100vh-400px)] overflow-y-auto rounded-md border">
-              <Table>
-                <TableHeader className="sticky top-0 z-10 bg-background">
-                  <TableRow>
-                    <TableHead>{t("llNumber")}</TableHead>
-                    <TableHead>{t("supplier")}</TableHead>
-                    <TableHead>{t("destinationBusinessUnit")}</TableHead>
-                    <TableHead>{t("containerSeal")}</TableHead>
-                    <TableHead>{t("batch")}</TableHead>
-                    {canViewTotalAmount && (
-                      <TableHead className="text-right">{t("totalAmount")}</TableHead>
-                    )}
-                    <TableHead>{t("arrivalDate")}</TableHead>
-                    <TableHead className="text-center">{t("status")}</TableHead>
-                    <TableHead>{t("createdBy")}</TableHead>
-                    <TableHead className="text-right">{t("actions")}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {data.data.map((ll) => (
-                    <TableRow
-                      key={ll.id}
-                      className="cursor-pointer hover:bg-muted/50"
-                      onClick={() => handleViewLL(ll)}
-                    >
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <Package className="h-4 w-4 text-blue-600" />
-                          <div>
-                            <div className="font-medium">{ll.llNumber}</div>
-                            {ll.supplierLlNumber && (
-                              <div className="text-xs text-muted-foreground">
-                                {t("supplierPrefix", { value: ll.supplierLlNumber })}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div>
-                          <div className="font-medium">{ll.supplier?.name}</div>
-                          <div className="text-xs text-muted-foreground">{ll.supplier?.code}</div>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div>
-                          <div className="font-medium">{ll.destinationBusinessUnit?.name}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {ll.destinationBusinessUnit?.code}
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="text-sm">
-                          {!ll.containerNumber && !ll.sealNumber ? (
-                            t("noValue")
-                          ) : (
-                            <div>
-                              {ll.containerNumber ?? t("noValue")} / {ll.sealNumber ?? t("noValue")}
-                            </div>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="text-sm">{ll.batchNumber || t("noValue")}</div>
-                      </TableCell>
-                      {canViewTotalAmount && (
-                        <TableCell className="text-right">
-                          <div className="text-sm font-medium tabular-nums">
-                            {formatLoadListCurrency(
-                              ll.totalAmount ?? 0,
-                              ll.currency ?? "PHP",
-                              locale
-                            )}
-                          </div>
-                        </TableCell>
-                      )}
-                      <TableCell>
-                        <div>
-                          {ll.estimatedArrivalDate && (
-                            <div className="text-sm">
-                              {t("estimatedPrefix", { date: formatDate(ll.estimatedArrivalDate) })}
-                            </div>
-                          )}
-                          {ll.actualArrivalDate && (
-                            <div className="text-sm font-medium text-green-600">
-                              {t("actualPrefix", { date: formatDate(ll.actualArrivalDate) })}
-                            </div>
-                          )}
-                          {!ll.estimatedArrivalDate && !ll.actualArrivalDate && t("noValue")}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-center">{getStatusBadge(ll.status)}</TableCell>
-                      <TableCell>
-                        <div className="text-sm">
-                          {ll.createdByUser
-                            ? `${ll.createdByUser.firstName} ${ll.createdByUser.lastName}`
-                            : t("noValue")}
-                        </div>
-                        <div className="text-xs text-muted-foreground">
-                          {formatDate(ll.createdAt)}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div
-                          className="flex items-center justify-end gap-2"
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          {ll.isSourceBusinessUnit &&
-                            canEditLoadLists &&
-                            (ll.status === "draft" || ll.status === "confirmed") && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-8 px-2"
-                                onClick={() => handleEditLL(ll)}
-                                aria-label={t("edit")}
-                              >
-                                <Pencil className="mr-2 h-4 w-4" />
-                                <span>{t("edit")}</span>
-                              </Button>
-                            )}
-                          {ll.isSourceBusinessUnit && canEditLoadLists && ll.status === "draft" && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-8 px-2"
-                              onClick={() => handleConfirmLL(ll)}
-                              aria-label={t("confirm")}
-                            >
-                              <CheckCircle2 className="mr-2 h-4 w-4" />
-                              <span>{t("confirm")}</span>
-                            </Button>
-                          )}
-                          {(ll.isSourceBusinessUnit && canEditLoadLists && canCancelLL(ll)) ||
-                          (ll.isSourceBusinessUnit &&
-                            canDeleteLoadLists &&
-                            (ll.status === "draft" || ll.status === "confirmed")) ? (
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="h-8 w-8 p-0"
-                                  aria-label={t("actions")}
-                                >
-                                  <MoreVertical className="h-4 w-4" />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                {ll.isSourceBusinessUnit && canEditLoadLists && canCancelLL(ll) && (
-                                  <DropdownMenuItem
-                                    onClick={() => handleCancelLL(ll)}
-                                    disabled={updateStatusMutation.isPending}
-                                    className="text-destructive focus:text-destructive"
-                                  >
-                                    <XCircle className="h-4 w-4" />
-                                    <span>{t("cancel")}</span>
-                                  </DropdownMenuItem>
-                                )}
-                                {ll.isSourceBusinessUnit &&
-                                  canDeleteLoadLists &&
-                                  (ll.status === "draft" || ll.status === "confirmed") && (
-                                    <DropdownMenuItem
-                                      onClick={() => handleDeleteLL(ll)}
-                                      disabled={deleteMutation.isPending}
-                                      className="text-destructive focus:text-destructive"
-                                    >
-                                      <Trash2 className="h-4 w-4" />
-                                      <span>{t("delete")}</span>
-                                    </DropdownMenuItem>
-                                  )}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+        <div className="overflow-auto overscroll-contain md:min-h-0 md:flex-1">
+          {activeQuery.error ? (
+            <LoadListLoadError
+              isRetrying={activeQuery.isFetching}
+              onRetry={() => void activeQuery.refetch()}
+            />
+          ) : isScheduleMode ? (
+            <LoadListScheduleView
+              schedule={scheduleQuery.data}
+              isLoading={scheduleQuery.isLoading}
+              isRefreshing={scheduleQuery.isPlaceholderData}
+              hasActiveFilters={hasActiveFilters}
+              canViewTotalAmount={canViewTotalAmount}
+              formatCalendarDate={formatCalendarDate}
+              formatDate={formatDate}
+              onShowMore={handleShowMore}
+              onOpen={handleOpenLL}
+              renderRowActions={renderRowActions}
+            />
+          ) : !tableQuery.isLoading && tableRows.length === 0 ? (
+            <EmptyStatePanel
+              icon={Package}
+              title={hasActiveFilters ? t("noMatchingTitle") : t("emptyTitle")}
+              description={hasActiveFilters ? t("noMatchingDescription") : t("emptyDescription")}
+            />
+          ) : (
+            <LoadListTable
+              loadLists={tableRows}
+              isLoading={tableQuery.isLoading}
+              asOfDate={statusSummary?.asOfDate}
+              canViewTotalAmount={canViewTotalAmount}
+              formatDate={formatCalendarDate}
+              onOpen={handleOpenLL}
+              renderRowActions={renderRowActions}
+            />
+          )}
+        </div>
 
-            {data.pagination && data.pagination.total > 0 && (
-              <div className="mt-4">
-                <DataTablePagination
-                  currentPage={page}
-                  totalPages={data.pagination.totalPages}
-                  pageSize={pageSize}
-                  totalItems={data.pagination.total}
-                  onPageChange={setPage}
-                  onPageSizeChange={setPageSize}
-                />
-              </div>
-            )}
-          </>
+        {!isScheduleMode && !tableQuery.error && tablePagination && tablePagination.total > 0 && (
+          <div className="shrink-0 border-t px-4 py-3">
+            <DataTablePagination
+              currentPage={page}
+              totalPages={tablePagination.totalPages}
+              pageSize={pageSize}
+              totalItems={tablePagination.total}
+              onPageChange={setPage}
+              onPageSizeChange={(size) => {
+                setPageSize(size);
+                setPage(1);
+              }}
+            />
+          </div>
         )}
-      </div>
+      </section>
 
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>

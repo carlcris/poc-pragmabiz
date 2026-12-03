@@ -1,14 +1,17 @@
 import type { ItemUnitOption } from "@/types/item";
 
-export type LoadListStatus =
-  | "draft"
-  | "confirmed"
-  | "in_transit"
-  | "arrived"
-  | "receiving"
-  | "pending_approval"
-  | "received"
-  | "cancelled";
+export const LOAD_LIST_STATUSES = [
+  "draft",
+  "confirmed",
+  "in_transit",
+  "arrived",
+  "receiving",
+  "pending_approval",
+  "received",
+  "cancelled",
+] as const;
+
+export type LoadListStatus = (typeof LOAD_LIST_STATUSES)[number];
 
 export type LoadListItem = {
   id: string;
@@ -165,11 +168,53 @@ export type LoadListFilters = {
   dateTo?: string;
   page?: number;
   limit?: number;
+  includeStatusSummary?: boolean;
+};
+
+export type LoadListStatusSummary = {
+  /** Business date the late count is measured against (YYYY-MM-DD). */
+  asOfDate: string;
+  total: number;
+  lateCount: number;
+  counts: Record<LoadListStatus, number>;
+};
+
+/** Arrival groups of the Load Lists schedule view, in display order. */
+export const LOAD_LIST_SCHEDULE_GROUPS = [
+  "past_eta",
+  "unscheduled",
+  "upcoming",
+  "arrived",
+] as const;
+
+export type LoadListScheduleGroupKey = (typeof LOAD_LIST_SCHEDULE_GROUPS)[number];
+
+export type LoadListScheduleGroupLimits = Record<LoadListScheduleGroupKey, number>;
+
+export type LoadListScheduleFilters = {
+  search?: string;
+  status?: LoadListStatus | "all";
+  supplierId?: string;
+  destinationBusinessUnitId?: string;
+  groupLimits: LoadListScheduleGroupLimits;
+};
+
+export type LoadListScheduleGroup = {
+  data: LoadList[];
+  total: number;
+  limit: number;
+};
+
+export type LoadListScheduleResponse = {
+  groups: Record<LoadListScheduleGroupKey, LoadListScheduleGroup>;
+  capabilities?: LoadListCapabilities;
+  statusSummary: LoadListStatusSummary;
 };
 
 export type LoadListsResponse = {
   data: LoadList[];
   capabilities?: LoadListCapabilities;
+  statusSummary?: LoadListStatusSummary;
   pagination: {
     total: number;
     page: number;

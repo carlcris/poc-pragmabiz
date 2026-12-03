@@ -5,6 +5,8 @@ import type {
   UpdateLoadListRequest,
   LoadListFilters,
   LoadListsResponse,
+  LoadListScheduleFilters,
+  LoadListScheduleResponse,
   UpdateLoadListStatusRequest,
   UpdateLoadListTransitDetailsRequest,
   LoadListSRLink,
@@ -13,6 +15,8 @@ import type {
   EligibleLoadListRequisitionItemsResponse,
 } from "@/types/load-list";
 import { apiClient } from "@/lib/api";
+import { LOAD_LIST_SCHEDULE_LIMIT_PARAMS } from "@/lib/load-lists/schedule-groups";
+import { LOAD_LIST_SCHEDULE_GROUPS } from "@/types/load-list";
 
 const API_BASE = "/api/load-lists";
 
@@ -29,8 +33,26 @@ export const loadListsApi = {
     if (filters?.dateTo) params.append("endDate", filters.dateTo);
     if (filters?.page) params.append("page", filters.page.toString());
     if (filters?.limit) params.append("limit", filters.limit.toString());
+    if (filters?.includeStatusSummary) params.append("includeStatusSummary", "true");
 
     return apiClient.get<LoadListsResponse>(`${API_BASE}?${params.toString()}`);
+  },
+
+  getLoadListSchedule: async (
+    filters: LoadListScheduleFilters
+  ): Promise<LoadListScheduleResponse> => {
+    const params = new URLSearchParams({ view: "schedule" });
+    if (filters.search) params.append("search", filters.search);
+    if (filters.status && filters.status !== "all") params.append("status", filters.status);
+    if (filters.supplierId) params.append("supplierId", filters.supplierId);
+    if (filters.destinationBusinessUnitId) {
+      params.append("destinationBusinessUnitId", filters.destinationBusinessUnitId);
+    }
+    for (const group of LOAD_LIST_SCHEDULE_GROUPS) {
+      params.append(LOAD_LIST_SCHEDULE_LIMIT_PARAMS[group], filters.groupLimits[group].toString());
+    }
+
+    return apiClient.get<LoadListScheduleResponse>(`${API_BASE}?${params.toString()}`);
   },
 
   getLoadList: async (id: string): Promise<LoadListDetail> => {

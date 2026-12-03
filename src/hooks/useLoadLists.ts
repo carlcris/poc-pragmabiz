@@ -15,6 +15,7 @@ import { useRealtimeDomainInvalidation } from "@/hooks/useRealtimeDomainInvalida
 import { loadListsApi } from "@/lib/api/load-lists";
 import type {
   LoadListFilters,
+  LoadListScheduleFilters,
   CreateLoadListRequest,
   UpdateLoadListRequest,
   UpdateLoadListStatusRequest,
@@ -30,13 +31,27 @@ const ARRIVAL_DASHBOARD_WIDGETS = new Set([
   "activeContainers",
 ]);
 
-export function useLoadLists(filters?: LoadListFilters) {
-  useRealtimeDomainInvalidation("purchasing", { queryKeys: [LOAD_LISTS_QUERY_KEY] });
+export function useLoadLists(filters?: LoadListFilters, enabled = true) {
+  useRealtimeDomainInvalidation("purchasing", { queryKeys: [LOAD_LISTS_QUERY_KEY], enabled });
 
   return useQuery({
     queryKey: [LOAD_LISTS_QUERY_KEY, filters],
     queryFn: () => loadListsApi.getLoadLists(filters),
     placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+// The filters object sits in the list-query slot of the key, so every mutation
+// that refreshes load list pages refreshes the schedule too.
+export function useLoadListSchedule(filters: LoadListScheduleFilters, enabled = true) {
+  useRealtimeDomainInvalidation("purchasing", { queryKeys: [LOAD_LISTS_QUERY_KEY], enabled });
+
+  return useQuery({
+    queryKey: [LOAD_LISTS_QUERY_KEY, { view: "schedule", ...filters }],
+    queryFn: () => loadListsApi.getLoadListSchedule(filters),
+    placeholderData: keepPreviousData,
+    enabled,
   });
 }
 
