@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   gt: vi.fn(),
   order: vi.fn(),
   eq: vi.fn(),
+  in: vi.fn(),
   ancestorSelect: vi.fn(),
   ancestorEq: vi.fn(),
   ancestorIn: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock("@/lib/activity-logging/route-activity-logger", () => ({
 }));
 const request = (query = "") =>
   GET(new NextRequest(`http://localhost/api/reports/item-location-batch?${query}`));
+const itemIds = ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"];
 const setCount = (count: number | null, error: CountResult["error"] = null) => {
   state.countResult = { count, error };
 };
@@ -35,6 +37,7 @@ beforeEach(() => {
   const query = {
     select: state.select.mockReturnThis(),
     eq: state.eq.mockReturnThis(),
+    in: state.in.mockReturnThis(),
     is: vi.fn().mockReturnThis(),
     gt: state.gt.mockReturnThis(),
     order: state.order.mockReturnThis(),
@@ -92,14 +95,119 @@ it("includes empty location records only when requested", async () => {
   expect((await request("includeEmptyBatches=true")).status).toBe(200);
   expect(state.gt).not.toHaveBeenCalled();
 });
+it("applies deduplicated items and locations to count and rows alongside warehouse filtering", async () => {
+  const locationIds = [
+    "10000000-0000-4000-8000-000000000001",
+    "10000000-0000-4000-8000-000000000002",
+  ];
+  setCount(2);
+  state.range.mockResolvedValue({
+    data: locationIds.map((location_id, index) => ({
+      id: String(index),
+      location_id,
+      item_id: itemIds[index],
+      warehouse_id: "warehouse",
+      item_batch_id: "batch",
+      qty_on_hand: 10,
+      qty_reserved: 2,
+      qty_available: 8,
+    })),
+    error: null,
+  });
+  const params = new URLSearchParams({ warehouseId: "warehouse" });
+  for (const id of [...itemIds, itemIds[0]]) params.append("itemIds", id);
+  for (const id of [...locationIds, locationIds[0]]) params.append("locationIds", id);
+
+  const response = await request(params.toString());
+  expect(response.status).toBe(200);
+  expect(state.in.mock.calls).toEqual([
+    ["item_id", itemIds],
+    ["location_id", locationIds],
+    ["item_id", itemIds],
+    ["location_id", locationIds],
+  ]);
+  expect(state.eq.mock.calls.filter(([column]) => column === "warehouse_id")).toHaveLength(2);
+  expect(state.eq.mock.calls.filter(([column]) => column === "item_id")).toHaveLength(0);
+  expect(await response.json()).toMatchObject({
+    filters: { warehouseId: "warehouse", itemIds, locationIds },
+    summary: {
+      totalRows: 2,
+      totalQtyOnHand: 20,
+      totalQtyReserved: 4,
+      totalQtyAvailable: 16,
+      uniqueItems: 2,
+    },
+  });
+});
+it("leaves items and locations unrestricted when none are selected", async () => {
+  const response = await request();
+  expect(state.in).not.toHaveBeenCalled();
+  const body = await response.json();
+  expect(body).toMatchObject({ filters: { itemIds: [], locationIds: [] } });
+  expect(body.filters).not.toHaveProperty("itemId");
+});
+it.each(["", "invalid", `${itemIds[0]},${itemIds[1]}`])(
+  "rejects invalid selected item %s before report reads",
+  async (id) => {
+    expect((await request(new URLSearchParams({ itemIds: id }).toString())).status).toBe(400);
+    expect(state.select).not.toHaveBeenCalledWith("id", { count: "exact", head: true });
+    expect(state.range).not.toHaveBeenCalled();
+  }
+);
+it("rejects more than 100 supplied item IDs before deduplication", async () => {
+  const params = new URLSearchParams();
+  for (let index = 0; index < 101; index++) params.append("itemIds", itemIds[0]);
+  expect((await request(params.toString())).status).toBe(400);
+  expect(state.select).not.toHaveBeenCalledWith("id", { count: "exact", head: true });
+  expect(state.range).not.toHaveBeenCalled();
+});
+it("accepts the 100-item boundary and filters without a selected location", async () => {
+  const params = new URLSearchParams();
+  for (let index = 0; index < 100; index++) {
+    params.append("itemIds", `20000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+  }
+  const response = await request(params.toString());
+  expect(response.status).toBe(200);
+  const selectedIds = params.getAll("itemIds");
+  expect(state.in.mock.calls).toEqual([
+    ["item_id", selectedIds],
+    ["item_id", selectedIds],
+  ]);
+  expect(await response.json()).toMatchObject({
+    filters: { itemIds: selectedIds, locationIds: [] },
+  });
+});
+it.each(["", itemIds[0]])("rejects obsolete singular itemId=%s", async (itemId) => {
+  const params = new URLSearchParams({ itemId, itemIds: itemIds[1] });
+  expect((await request(params.toString())).status).toBe(400);
+  expect(state.select).not.toHaveBeenCalledWith("id", { count: "exact", head: true });
+  expect(state.range).not.toHaveBeenCalled();
+});
+it.each([
+  "",
+  "invalid",
+  "10000000-0000-4000-8000-000000000001,10000000-0000-4000-8000-000000000002",
+])("rejects an invalid selected location %s before report reads", async (id) => {
+  expect((await request(new URLSearchParams({ locationIds: id }).toString())).status).toBe(400);
+  expect(state.select).not.toHaveBeenCalledWith("id", { count: "exact", head: true });
+  expect(state.range).not.toHaveBeenCalled();
+});
+it("rejects more than 100 supplied location IDs before deduplication", async () => {
+  const params = new URLSearchParams();
+  for (let index = 0; index < 101; index++) {
+    params.append("locationIds", "10000000-0000-4000-8000-000000000001");
+  }
+  expect((await request(params.toString())).status).toBe(400);
+  expect(state.range).not.toHaveBeenCalled();
+});
 it.each(["item", "batch", "location"])(
   "orders %s groups for stable batched reads",
   async (groupBy) => {
     setCount(1);
     state.range.mockResolvedValue({ data: [{ id: "1" }], error: null });
-    expect((await request(`groupBy=${groupBy}&warehouseId=warehouse&itemId=item`)).status).toBe(
-      200
-    );
+    expect(
+      (await request(`groupBy=${groupBy}&warehouseId=warehouse&itemIds=${itemIds[0]}`)).status
+    ).toBe(200);
     const columns =
       groupBy === "location"
         ? ["warehouse_id", "location_id", "item_id", "item_batch_id", "id"]
@@ -108,7 +216,7 @@ it.each(["item", "batch", "location"])(
           : ["item_batch_id", "item_id", "warehouse_id", "location_id", "id"];
     expect(state.order.mock.calls).toEqual(columns.map((column) => [column, { ascending: true }]));
     expect(state.eq).toHaveBeenCalledWith("warehouse_id", "warehouse");
-    expect(state.eq).toHaveBeenCalledWith("item_id", "item");
+    expect(state.in).toHaveBeenCalledWith("item_id", [itemIds[0]]);
     expect(state.range).toHaveBeenCalledWith(0, 0);
   }
 );

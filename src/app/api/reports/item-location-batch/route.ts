@@ -10,9 +10,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { requirePermission } from "@/lib/auth";
 import { RESOURCES } from "@/constants/resources";
+import { z } from "zod";
+import { REPORT_LOCATION_SELECTION_LIMIT } from "@/types/report-location-options";
+import { REPORT_ITEM_SELECTION_LIMIT } from "@/types/report-item-options";
 
 const PDF_ROW_LIMIT = 10_000;
 const FETCH_BATCH_SIZE = 1_000;
+const locationIdsSchema = z.array(z.string().uuid()).max(REPORT_LOCATION_SELECTION_LIMIT);
+const itemIdsSchema = z.array(z.string().uuid()).max(REPORT_ITEM_SELECTION_LIMIT);
 // Twice the full-size read count, so exports still complete when PostgREST
 // max_rows caps each read at half the batch size, while bounding tiny-read loops.
 const MAX_FETCH_BATCHES = (PDF_ROW_LIMIT / FETCH_BATCH_SIZE) * 2;
@@ -90,11 +95,15 @@ async function GETHandler(request: NextRequest) {
     }
 
     const warehouseId = searchParams.get("warehouseId") || undefined;
-    const itemId = searchParams.get("itemId") || undefined;
+    const parsedItemIds = itemIdsSchema.safeParse(searchParams.getAll("itemIds"));
+    const parsedLocationIds = locationIdsSchema.safeParse(searchParams.getAll("locationIds"));
     const groupBy = searchParams.get("groupBy") || "item";
     const includeEmpty = searchParams.get("includeEmptyBatches") || "false";
     const locale = searchParams.get("locale") || defaultLocale;
     if (
+      searchParams.has("itemId") ||
+      !parsedItemIds.success ||
+      !parsedLocationIds.success ||
       !isItemLocationReportGroupBy(groupBy) ||
       !["true", "false"].includes(includeEmpty) ||
       !isLocale(locale)
@@ -102,16 +111,19 @@ async function GETHandler(request: NextRequest) {
       return NextResponse.json({ error: "Invalid report filters" }, { status: 400 });
     }
     const includeEmptyBatches = includeEmpty === "true";
+    const itemIds = [...new Set(parsedItemIds.data)];
+    const locationIds = [...new Set(parsedLocationIds.data)];
 
     // Count once up front so oversized exports are refused before any row is read.
-    // Both reads apply the same company, warehouse, item, and empty-batch scope.
+    // Both reads apply the same company, warehouse, item, location, and empty-batch scope.
     let countQuery = supabase
       .from("item_batch_locations")
       .select("id", { count: "exact", head: true })
       .eq("company_id", userData.company_id)
       .is("deleted_at", null);
     if (warehouseId) countQuery = countQuery.eq("warehouse_id", warehouseId);
-    if (itemId) countQuery = countQuery.eq("item_id", itemId);
+    if (itemIds.length) countQuery = countQuery.in("item_id", itemIds);
+    if (locationIds.length) countQuery = countQuery.in("location_id", locationIds);
     if (!includeEmptyBatches) countQuery = countQuery.gt("qty_on_hand", 0);
     const { count, error: countError } = await countQuery;
     if (countError) {
@@ -126,7 +138,7 @@ async function GETHandler(request: NextRequest) {
       return NextResponse.json(
         {
           code: "REPORT_TOO_LARGE",
-          error: "Report is too large. Narrow the warehouse or item filters.",
+          error: "Report is too large. Narrow the warehouse, item, or location filters.",
         },
         { status: 413 }
       );
@@ -172,7 +184,8 @@ async function GETHandler(request: NextRequest) {
       .eq("company_id", userData.company_id)
       .is("deleted_at", null);
     if (warehouseId) rowQuery = rowQuery.eq("warehouse_id", warehouseId);
-    if (itemId) rowQuery = rowQuery.eq("item_id", itemId);
+    if (itemIds.length) rowQuery = rowQuery.in("item_id", itemIds);
+    if (locationIds.length) rowQuery = rowQuery.in("location_id", locationIds);
     if (!includeEmptyBatches) rowQuery = rowQuery.gt("qty_on_hand", 0);
     const orderColumns =
       groupBy === "location"
@@ -289,7 +302,8 @@ async function GETHandler(request: NextRequest) {
       summary,
       filters: {
         warehouseId: warehouseId || null,
-        itemId: itemId || null,
+        itemIds,
+        locationIds,
         groupBy,
         includeEmptyBatches,
       },

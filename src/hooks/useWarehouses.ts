@@ -1,5 +1,8 @@
-import { EXPIRED_BATCHES_REPORT_QUERY_KEY } from "@/hooks/queryKeys";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  EXPIRED_BATCHES_REPORT_QUERY_KEY,
+  REPORT_LOCATION_OPTIONS_QUERY_SCOPE,
+} from "@/hooks/queryKeys";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { warehousesApi } from "@/lib/api/warehouses";
 import { useBusinessUnitStore } from "@/stores/businessUnitStore";
 import { invalidateItemQuantityComposition } from "@/hooks/item-quantity-composition-cache";
@@ -17,6 +20,15 @@ const normalizeWarehouseFilters = (filters?: WarehouseFilters): WarehouseFilters
   if (!filters.limit || filters.limit <= LOOKUP_MAX_LIMIT) return filters;
   return { ...filters, limit: LOOKUP_MAX_LIMIT };
 };
+
+function invalidateReportLocationOptions(queryClient: QueryClient, warehouseId: string) {
+  return queryClient.invalidateQueries({
+    predicate: ({ queryKey: [family, warehouseScope, view] }) =>
+      family === "warehouse-locations" &&
+      view === REPORT_LOCATION_OPTIONS_QUERY_SCOPE &&
+      (warehouseScope === warehouseId || warehouseScope === null),
+  });
+}
 
 export function useWarehouses(filters?: WarehouseFilters) {
   const currentBusinessUnitId = useBusinessUnitStore((state) => state.currentBusinessUnit?.id);
@@ -62,6 +74,7 @@ export function useUpdateWarehouse() {
       warehousesApi.updateWarehouse(id, data),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
+      void invalidateReportLocationOptions(queryClient, variables.id);
       void invalidateItemQuantityComposition(queryClient, {
         warehouseIds: [variables.id],
         businessUnitIds: [currentBusinessUnitId],
@@ -80,6 +93,7 @@ export function useDeleteWarehouse() {
     mutationFn: (id: string) => warehousesApi.deleteWarehouse(id),
     onSuccess: (_, id) => {
       queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
+      void invalidateReportLocationOptions(queryClient, id);
       void invalidateItemQuantityComposition(queryClient, {
         warehouseIds: [id],
         businessUnitIds: [currentBusinessUnitId],

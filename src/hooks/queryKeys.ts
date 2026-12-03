@@ -25,6 +25,7 @@ export const REORDER_SUGGESTIONS_QUERY_KEY = "reorderSuggestions";
 export const REORDER_STOCK_LEVELS_QUERY_KEY = "stockLevels";
 export const INVENTORY_REPORT_QUERY_KEY = "inventory-report";
 export const ITEM_LOCATION_BATCH_REPORT_QUERY_KEY = "item-location-batch-report";
+export const REPORT_LOCATION_OPTIONS_QUERY_SCOPE = "report-options";
 export const STOCK_AGING_REPORT_QUERY_KEY = "stock-aging-report";
 export const STOCK_MOVEMENT_REPORT_QUERY_KEY = "stock-movement-report";
 export const PRODUCT_MOVEMENT_REPORT_QUERY_KEY = "product-movement-report";

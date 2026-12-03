@@ -10,8 +10,11 @@ import {
 import { ExpiredBatchesReportPreview } from "./ExpiredBatchesReportPreview";
 import { InventoryBoxCountReportPreview } from "./InventoryBoxCountReportPreview";
 import { ReportItemSelect } from "./ReportItemSelect";
+import { ReportItemMultiSelect } from "./ReportItemMultiSelect";
+import { ReportLocationMultiSelect } from "./ReportLocationMultiSelect";
 import type { StockAgingAgeBucket, StockAgingGroupBy } from "@/types/stock-aging-report";
 import type { ReportItemOption } from "@/types/report-item-options";
+import type { ReportLocationOption } from "@/types/report-location-options";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
@@ -1756,7 +1759,8 @@ function ItemLocationBatchReportPreview({
     };
   }, [open]);
   const [warehouseId, setWarehouseId] = useState("all");
-  const [selectedItem, setSelectedItem] = useState<ReportItemOption | null>(null);
+  const [selectedLocations, setSelectedLocations] = useState<ReportLocationOption[]>([]);
+  const [selectedItems, setSelectedItems] = useState<ReportItemOption[]>([]);
   const [groupBy, setGroupBy] = useState<ItemLocationReportGroupBy>("item");
   const [includeEmptyBatches, setIncludeEmptyBatches] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -1764,15 +1768,14 @@ function ItemLocationBatchReportPreview({
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
   const { previewUrl, isGeneratingPreview, setIsGeneratingPreview, replacePreviewUrl } =
     usePdfPreviewState(open);
-  // The item picker filters by an exact id, so the report never receives a
-  // prose search term from this preview.
-  const itemId = selectedItem?.id;
-
+  const itemIds = useMemo(() => selectedItems.map(({ id }) => id), [selectedItems]);
+  const locationIds = useMemo(() => selectedLocations.map(({ id }) => id), [selectedLocations]);
   const reportQuery = useItemLocationBatchReport({
     enabled: false,
     locale,
     warehouseId: warehouseId === "all" ? undefined : warehouseId,
-    itemId,
+    locationIds: locationIds.length ? locationIds : undefined,
+    itemIds: itemIds.length ? itemIds : undefined,
     groupBy,
     includeEmptyBatches,
   });
@@ -1780,7 +1783,7 @@ function ItemLocationBatchReportPreview({
   useEffect(() => {
     replacePreviewUrl(null);
     setPreviewError(null);
-  }, [warehouseId, itemId, groupBy, includeEmptyBatches, replacePreviewUrl]);
+  }, [warehouseId, locationIds, itemIds, groupBy, includeEmptyBatches, replacePreviewUrl]);
 
   useEffect(() => {
     onPreviewStateChange({
@@ -1868,23 +1871,30 @@ function ItemLocationBatchReportPreview({
             <label className="text-sm font-medium">{t("warehouse")}</label>
             <WarehouseSelect
               value={warehouseId === "all" ? "" : warehouseId}
-              onValueChange={(value) => setWarehouseId(value || "all")}
+              onValueChange={(value) => {
+                const nextWarehouse = value || "all";
+                if (nextWarehouse === warehouseId) return;
+                setWarehouseId(nextWarehouse);
+                setSelectedLocations([]);
+              }}
               scope="current_business_unit"
               allowAll
             />
           </div>
-          <div className="space-y-2">
-            <label htmlFor="item-location-batch-item" className="text-sm font-medium">
-              {t("item")}
-            </label>
-            <ReportItemSelect
-              id="item-location-batch-item"
-              value={selectedItem}
-              onValueChange={setSelectedItem}
-              enabled={open}
-              disabled={isGeneratingPreview}
-            />
-          </div>
+          <ReportLocationMultiSelect
+            key={warehouseId}
+            warehouseId={warehouseId === "all" ? undefined : warehouseId}
+            value={selectedLocations}
+            onValueChange={setSelectedLocations}
+            enabled={open}
+            disabled={isGeneratingPreview}
+          />
+          <ReportItemMultiSelect
+            value={selectedItems}
+            onValueChange={setSelectedItems}
+            enabled={open}
+            disabled={isGeneratingPreview}
+          />
           <div className="space-y-2">
             <label className="text-sm font-medium">{t("groupBy")}</label>
             <Select

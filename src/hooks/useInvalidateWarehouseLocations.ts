@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ITEM_LOCATIONS_QUERY_KEY,
   ITEM_LOCATION_BATCH_REPORT_QUERY_KEY,
+  REPORT_LOCATION_OPTIONS_QUERY_SCOPE,
   STOCK_AGING_REPORT_QUERY_KEY,
 } from "@/hooks/queryKeys";
 import { itemQuantityCompositionMatches } from "@/hooks/item-quantity-composition-cache";
@@ -30,7 +31,10 @@ export function useInvalidateWarehouseLocations(warehouseId: string) {
               scope.warehouseId === warehouseId
             );
           case "warehouse-locations":
-            return scope === warehouseId;
+            return (
+              scope === warehouseId ||
+              (scope === null && queryKey[2] === REPORT_LOCATION_OPTIONS_QUERY_SCOPE)
+            );
           case "lookups":
             return scope === "warehouse_locations" && queryKey[2] === warehouseId;
           case "purchasing-dashboard":

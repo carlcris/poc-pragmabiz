@@ -1,3 +1,5 @@
+export const REPORT_ITEM_SELECTION_LIMIT = 100;
+
 export type ReportItemOption = {
   id: string;
   code: string;

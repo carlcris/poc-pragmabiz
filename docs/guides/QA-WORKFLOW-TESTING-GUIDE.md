@@ -2188,7 +2188,32 @@ redistribute stock. Concurrent allocation or location edits must not create dupl
 
 ### Item Location Batch item picker
 
-- Open **Item Location Batch**. Verify six initial items, more on scroll, search by name or code, and full names on hover. Select an item and confirm Preview uses its exact ID along with the warehouse, grouping, and empty-batch settings. Choose **All Items** to clear the item filter and prior preview.
+- Open **Item Location Batch** and its **Item** filter. Verify five initial items and more on
+  scroll, with names, codes, full names on hover, and a keyboard-accessible **Load more** action.
+  Check two items; the dropdown must stay open and show both pinned first without duplicates
+  when search is blank. Search by code or name: unrelated pins must disappear, matching selected
+  items stay checked, and the selected count remains intact. Clear search to restore both pins.
+  Generate Preview and verify only those two items contribute rows, totals, and group subtotals,
+  together with warehouse/location, grouping, and empty-batch filters. Change the warehouse and
+  confirm items remain selected. Clear the item selection to restore **All Items** and clear the
+  previous preview. Check empty search results and later-page retry with loaded rows retained.
+  Smoke-test another report's Item picker to confirm it remains single-select.
+- Open **Locations** and check two locations. Verify the dropdown stays open, labels distinguish
+  warehouses and full location name paths, and five results load initially. Scroll near the
+  bottom and verify more options append while earlier options remain available. There must be
+  no previous/next arrows. Check the **Load more** keyboard action and retry after a later request
+  fails; loaded options must remain visible. Search for another location; the scroll resets and
+  only matching results load, with no unrelated pinned locations before them. Search for a
+  selected location and verify its matching result stays checked. Search for a nonexistent
+  location and verify the empty state without pinned rows. The selected count must remain intact.
+  Clear the search; both selections must reappear pinned without duplicates. Uncheck a pinned
+  location and confirm it is removed. Recheck it, then generate the report and compare its rows,
+  totals, and group subtotals against the two exact
+  locations. A selected parent must not include
+  unselected children. Clear the selection to restore all locations. Change the warehouse and
+  confirm selected locations and the previous preview clear. Check empty search results, retry
+  after a failed option request, and English/Chinese labels. Reports-only users must be able to
+  load options, while users without Reports view permission must be denied.
 - Choose **Location** under **Group By** and regenerate. Confirm each warehouse/location heading
   contains its items, batches, location SKUs, and quantities. Distinct locations with matching
   paths or codes, including locations in different warehouses, must remain separate. Compare

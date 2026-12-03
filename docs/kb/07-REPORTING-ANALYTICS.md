@@ -806,7 +806,8 @@ return reportData
 ### Item Location (Location + Batch)
 
 The PDF preview shows exact warehouse/location paths, item and batch identifiers, location SKU,
-and on-hand, reserved, and available quantities. Choose a warehouse and/or item, then group by
+and on-hand, reserved, and available quantities. Choose a warehouse, locations, and/or items, then
+group by
 **Item** (default), **Batch**, or **Location**. Batch groups combine the same batch code across
 items and warehouses, with items nested below each batch. Item grouping nests batches below
 each item. Exact warehouse/location rows appear below each nested heading. Location grouping
@@ -828,18 +829,43 @@ on the server. Subtotals appear
 once at the true group end even across PDF rendering jobs/pages. The PDF omits the Updated column. Missing batch codes remain separate
 by batch identity. The API groups
 the complete bounded export before PDF chunking, so a group is never fragmented by fetch order.
-The Warehouse picker searches the server and loads five initial results. The Item picker loads six
-initial items and fetches more as you scroll. Search by item code or name, or hover over an item to
-read its full name. Select **All Items** to clear the exact item filter.
+The Warehouse picker searches the server and loads five initial results. The **Item** filter uses
+the same checkbox multi-select pattern as Locations: five initial results, more on scroll, and a
+keyboard-accessible **Load more** action. Search by item code or name, or hover over an item to
+read its full name. Select up to 100 items; no selection means **All Items**. Selected items stay
+at the top only when the search is blank. While searching, only matching server results appear,
+with matching selected items checked. Clearing the search restores pinned selections; clearing
+the selection includes all items. Item changes clear the previous preview. Selected item IDs,
+warehouse, and locations filter rows and totals together on the server. Items remain selected
+when changing the warehouse. Other reports retain their existing single-item pickers.
+
+The **Locations** dropdown supports multiple checked locations, with server-side search and
+five initial results. Scrolling near the end loads and appends the next five results, like the
+Item filter. A **Load more** action also supports keyboard access and retry after a later request
+fails; previously loaded options stay visible. Options show full location name paths and, when
+viewing all warehouses, their warehouse names. With no search term, checked locations stay at
+the top of the dropdown, including selections from other pages or searches, and appear only once.
+While searching, only matching server results appear; matching selected locations remain checked.
+Other selections are retained and return to the pinned list when the search is cleared.
+Uncheck a pinned location to remove it.
+Selections remain checked when searching or loading more results. Leave the selection empty,
+or clear it, to include all locations. Up to 100 exact locations can be selected; selecting a parent does not
+automatically include its children. Changing the warehouse clears the location selection.
+Changing selected locations clears the previous preview. Rows, summary quantities, and group
+subtotals use the selected locations on the server.
 
 **Include empty batches** is unchecked by default. Unchecked reports include only location/batch
 records with positive on-hand quantity; checking it also includes existing zero-on-hand records.
 It does not invent locations for batches that have no location record. The former stock-status,
 report search, and sorting controls are removed; ordering is deterministic within each group.
 
-`GET /api/reports/item-location-batch` is a PDF export endpoint. It accepts `warehouseId`, `itemId`,
+`GET /api/reports/item-location-batch` is a PDF export endpoint. It accepts `warehouseId`,
+repeated `itemIds` parameters (up to 100 UUIDs, deduplicated; omitted means all items),
+repeated `locationIds` parameters (up to 100 UUIDs, deduplicated; omitted means all locations),
 `groupBy=item|batch|location`, `includeEmptyBatches=true|false`, and `locale=en|zh`; other values
-return HTTP 400. One exact count runs first: more than 10,000 matching rows returns HTTP 413
+return HTTP 400. The obsolete singular `itemId` parameter is rejected with HTTP 400.
+Responses echo selected IDs in `filters.itemIds` and `filters.locationIds`.
+One exact count runs first: more than 10,000 matching rows returns HTTP 413
 before any row is read. Accepted reports are then fetched in database batches of at most 1,000 rows (at most 20 reads
 if the database applies a smaller per-request cap). Groups are ordered with the requested locale's
 collation. Location groups sort by warehouse, location, item, and batch, with identity tie-breakers
@@ -850,6 +876,14 @@ partial reports are never exported.
 The reads are not a transactional snapshot, so concurrent updates that preserve the row count may
 still appear in the report. Report view permission, company scoping, and existing Supabase RLS
 remain in force.
+
+`GET /api/reports/location-options` supplies the location dropdown. It requires Reports view
+permission and restricts results to the user's company and warehouses in accessible business
+units or shared warehouses, with Supabase RLS applied. It accepts optional `warehouseId`,
+`search` (up to 100 characters),
+`page` (default 1), and `limit` (default 5, maximum 50), and returns `{ data, hasMore }`.
+Search and deterministic ordering use the stored location path. Nondeleted inactive locations
+remain selectable so existing stock can be reported.
 
 PDF layout and font processing run in a dedicated browser worker so large reports do not block
 page interaction. Each render job handles up to 125 rows. The next job starts with the previous

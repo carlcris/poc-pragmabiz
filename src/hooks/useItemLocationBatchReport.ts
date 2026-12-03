@@ -10,7 +10,8 @@ const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 
 export type ItemLocationBatchReportFilters = {
   warehouseId?: string;
-  itemId?: string;
+  locationIds?: string[];
+  itemIds?: string[];
   groupBy: ItemLocationReportGroupBy;
   includeEmptyBatches: boolean;
   locale: Locale;
@@ -57,7 +58,8 @@ export type ItemLocationBatchReportResponse = {
   };
   filters: {
     warehouseId: string | null;
-    itemId: string | null;
+    locationIds: string[];
+    itemIds: string[];
     groupBy: ItemLocationReportGroupBy;
     includeEmptyBatches: boolean;
   };
@@ -72,7 +74,8 @@ export function useItemLocationBatchReport(filters: ItemLocationBatchReportFilte
     queryFn: async () => {
       const params = new URLSearchParams();
       if (queryFilters.warehouseId) params.append("warehouseId", queryFilters.warehouseId);
-      if (queryFilters.itemId) params.append("itemId", queryFilters.itemId);
+      for (const id of queryFilters.locationIds ?? []) params.append("locationIds", id);
+      for (const id of queryFilters.itemIds ?? []) params.append("itemIds", id);
       params.set("groupBy", queryFilters.groupBy);
       params.set("includeEmptyBatches", String(queryFilters.includeEmptyBatches));
       params.set("locale", queryFilters.locale);

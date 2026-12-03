@@ -5,10 +5,10 @@ import { useAuthStore } from "@/stores/authStore";
 import type { ReportItemOptionsResponse } from "@/types/report-item-options";
 
 const ITEM_OPTIONS_PAGE_SIZE = 6;
-const ITEM_OPTIONS_SEARCH_MAX_LENGTH = 100;
+export const REPORT_ITEM_SEARCH_MAX_LENGTH = 100;
 
 /**
- * Pages the shared report item filter: six items per request, search and
+ * Pages the shared report item filter: search and
  * ordering owned by the shared report item catalog endpoint, and later pages
  * appended when the person scrolls the combobox. Keyed under `ITEMS_QUERY_KEY`
  * so the existing item mutation invalidation refreshes these options without a
@@ -17,19 +17,20 @@ const ITEM_OPTIONS_SEARCH_MAX_LENGTH = 100;
 export function useReportItemOptions({
   search = "",
   enabled = true,
-}: { search?: string; enabled?: boolean } = {}) {
+  pageSize = ITEM_OPTIONS_PAGE_SIZE,
+}: { search?: string; enabled?: boolean; pageSize?: 5 | 6 } = {}) {
   const companyId = useAuthStore((state) => state.user?.companyId);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   // The endpoint rejects a longer term, so the request is bounded here rather
   // than failing the first page on a pasted search.
-  const normalizedSearch = search.trim().slice(0, ITEM_OPTIONS_SEARCH_MAX_LENGTH);
+  const normalizedSearch = search.trim().slice(0, REPORT_ITEM_SEARCH_MAX_LENGTH);
   return useInfiniteQuery({
-    queryKey: [ITEMS_QUERY_KEY, "report-item-options", companyId, normalizedSearch],
+    queryKey: [ITEMS_QUERY_KEY, "report-item-options", companyId, normalizedSearch, pageSize],
     queryFn: ({ pageParam, signal }) =>
       apiClient.get<ReportItemOptionsResponse>("/api/reports/item-options", {
         params: {
           page: pageParam,
-          limit: ITEM_OPTIONS_PAGE_SIZE,
+          limit: pageSize,
           search: normalizedSearch || undefined,
         },
         signal,
