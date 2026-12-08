@@ -1,6 +1,27 @@
 export type XlsxCellValue = string | number | boolean | null | undefined;
 
+const bodyFormats = ["text", "quantity", "price", "wholeQuantity"] as const;
+type XlsxBodyFormat = (typeof bodyFormats)[number];
+type XlsxColumnFormat = Exclude<XlsxBodyFormat, "wholeQuantity">;
+export type XlsxColumn = {
+  width: number;
+  format: XlsxColumnFormat;
+};
+
+type XlsxTable = {
+  sheetName: string;
+  headers: string[];
+  rows: XlsxCellValue[][];
+  columns: readonly XlsxColumn[];
+  frozenColumns: number;
+};
+
 const textEncoder = new TextEncoder();
+const bodyFont = "Calibri";
+const bodyLineHeight = 14;
+const bodyRowHeight = 24;
+const headerRowHeight = 32;
+const maxRowHeight = 409;
 
 const crcTable = new Uint32Array(256);
 for (let n = 0; n < 256; n += 1) {
@@ -39,37 +60,155 @@ function columnName(index: number) {
   return result;
 }
 
-function createWorksheetXml(rows: XlsxCellValue[][]) {
-  const rowXml = rows
+function estimateLineCount(text: string, width: number) {
+  // Excel's width is measured in digits. Allow room for the indent and wide glyphs.
+  const available = Math.max(1, width - 4);
+  let count = 0;
+  for (const line of text.split(/\r?\n/)) {
+    let used = 0;
+    count += 1;
+    for (const word of line.match(/\S+/g) ?? []) {
+      const wordWidth = word.replace(/[^\u0000-\u00ff]|[MW]/g, "00").length;
+      if (used > 0 && used + 1 + wordWidth > available) {
+        count += 1;
+        used = 0;
+      }
+      if (wordWidth > available) {
+        count += Math.ceil(wordWidth / available) - 1;
+        used = wordWidth % available || available;
+      } else {
+        used += used > 0 ? wordWidth + 1 : wordWidth;
+      }
+    }
+  }
+  return count;
+}
+
+const textXml = (value: string) => `<t xml:space="preserve">${xmlEscape(value)}</t>`;
+
+function inlineTextXml(text: string, format: XlsxColumnFormat) {
+  const previewStart = format === "quantity" ? text.indexOf("\n") : -1;
+  if (previewStart < 0) return textXml(text);
+
+  return [
+    `<r><rPr><rFont val="${bodyFont}"/><b/><sz val="11"/><color rgb="FF0F172A"/></rPr>${textXml(text.slice(0, previewStart))}</r>`,
+    `<r><rPr><rFont val="${bodyFont}"/><sz val="9"/><color rgb="FF475569"/></rPr>${textXml(text.slice(previewStart))}</r>`,
+  ].join("");
+}
+
+function createWorksheetXml({ headers, rows, columns, frozenColumns }: XlsxTable) {
+  const range = `A1:${columnName(headers.length - 1)}${rows.length + 1}`;
+  const firstScrollableCell = `${columnName(frozenColumns)}2`;
+  const headerHeight = Math.max(
+    headerRowHeight,
+    ...headers.map(
+      (header, index) => estimateLineCount(header, columns[index].width - 2) * bodyLineHeight + 8
+    )
+  );
+  const headerCells = headers
+    .map(
+      (header, index) =>
+        `<c r="${columnName(index)}1" s="1" t="inlineStr"><is>${textXml(header)}</is></c>`
+    )
+    .join("");
+  const bodyRows = rows
     .map((row, rowIndex) => {
-      const rowNumber = rowIndex + 1;
+      const rowNumber = rowIndex + 2;
+      let lineCount = 1;
       const cells = row
         .map((cell, columnIndex) => {
+          const { format, width } = columns[columnIndex];
           const ref = `${columnName(columnIndex)}${rowNumber}`;
+          const cellFormat =
+            format === "quantity" && typeof cell === "number" && Number.isInteger(cell)
+              ? "wholeQuantity"
+              : format;
+          const style = 2 + bodyFormats.indexOf(cellFormat) + (rowIndex % 2) * bodyFormats.length;
+          const attributes = `r="${ref}" s="${style}"`;
           if (cell === null || cell === undefined) {
-            return `<c r="${ref}"/>`;
+            return `<c ${attributes}/>`;
           }
           if (typeof cell === "number") {
-            return `<c r="${ref}"><v>${Number.isFinite(cell) ? cell : 0}</v></c>`;
+            return `<c ${attributes}><v>${Number.isFinite(cell) ? cell : 0}</v></c>`;
           }
           if (typeof cell === "boolean") {
-            return `<c r="${ref}" t="b"><v>${cell ? 1 : 0}</v></c>`;
+            return `<c ${attributes} t="b"><v>${cell ? 1 : 0}</v></c>`;
           }
-          return `<c r="${ref}" t="inlineStr"><is><t>${xmlEscape(cell)}</t></is></c>`;
+          lineCount = Math.max(lineCount, estimateLineCount(cell, width));
+          return `<c ${attributes} t="inlineStr"><is>${inlineTextXml(cell, format)}</is></c>`;
         })
         .join("");
-      return `<row r="${rowNumber}">${cells}</row>`;
+      const height = Math.min(
+        maxRowHeight,
+        Math.max(bodyRowHeight, lineCount * bodyLineHeight + 8)
+      );
+      return `<row r="${rowNumber}" ht="${height}" customHeight="1">${cells}</row>`;
     })
     .join("");
 
-  const lastColumn = columnName(Math.max(rows[0]?.length ?? 1, 1) - 1);
-  const lastRow = Math.max(rows.length, 1);
+  const columnWidths = columns
+    .map(
+      ({ width }, index) =>
+        `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`
+    )
+    .join("");
+  const activePane = frozenColumns > 0 ? "bottomRight" : "bottomLeft";
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <dimension ref="A1:${lastColumn}${lastRow}"/>
-  <sheetData>${rowXml}</sheetData>
+  <sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
+  <dimension ref="${range}"/>
+  <sheetViews><sheetView showGridLines="0" workbookViewId="0">
+    <pane xSplit="${frozenColumns}" ySplit="1" topLeftCell="${firstScrollableCell}" activePane="${activePane}" state="frozen"/>
+    <selection pane="${activePane}" activeCell="${firstScrollableCell}" sqref="${firstScrollableCell}"/>
+  </sheetView></sheetViews>
+  <sheetFormatPr defaultRowHeight="${bodyRowHeight}"/>
+  <cols>${columnWidths}</cols>
+  <sheetData><row r="1" ht="${headerHeight}" customHeight="1">${headerCells}</row>${bodyRows}</sheetData>
+  <autoFilter ref="${range}"/>
+  <pageMargins left="0.3" right="0.3" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>
+  <pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>
 </worksheet>`;
+}
+
+function createStylesXml() {
+  const formatIds: Record<XlsxBodyFormat, number> = {
+    text: 0,
+    quantity: 164,
+    price: 4,
+    wholeQuantity: 3,
+  };
+  const bodyStyles = [0, 3]
+    .flatMap((fillId) =>
+      bodyFormats.map((format) => {
+        const align = format === "text" ? "left" : "right";
+        return `<xf numFmtId="${formatIds[format]}" fontId="0" fillId="${fillId}" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${align}" vertical="center" indent="1" wrapText="1"/></xf>`;
+      })
+    )
+    .join("");
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.####"/></numFmts>
+  <fonts count="2">
+    <font><sz val="11"/><color rgb="FF0F172A"/><name val="${bodyFont}"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="${bodyFont}"/></font>
+  </fonts>
+  <fills count="4">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF4C1D95"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF5F3FF"/><bgColor indexed="64"/></patternFill></fill>
+  </fills>
+  <borders count="2"><border/><border><bottom style="thin"><color rgb="FFE2E8F0"/></bottom></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="${2 + bodyFormats.length * 2}">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1" wrapText="1"/></xf>
+    ${bodyStyles}
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
 }
 
 function writeUint16(view: DataView, offset: number, value: number) {
@@ -138,7 +277,11 @@ function createCentralDirectoryHeader(
   return header;
 }
 
-function createEndOfCentralDirectory(fileCount: number, centralDirectorySize: number, offset: number) {
+function createEndOfCentralDirectory(
+  fileCount: number,
+  centralDirectorySize: number,
+  offset: number
+) {
   const header = new Uint8Array(22);
   const view = new DataView(header.buffer);
   writeUint32(view, 0, 0x06054b50);
@@ -152,8 +295,9 @@ function createEndOfCentralDirectory(fileCount: number, centralDirectorySize: nu
   return header;
 }
 
-export function createXlsxWorkbookBlob(sheetName: string, rows: XlsxCellValue[][]) {
-  const safeSheetName = xmlEscape(sheetName.slice(0, 31) || "Sheet1");
+export function createXlsxWorkbookBlob(table: XlsxTable) {
+  const sheetName = table.sheetName.slice(0, 31) || "Sheet1";
+  const printHeaders = xmlEscape(`'${sheetName.replaceAll("'", "''")}'!$1:$1`);
   const files = [
     {
       path: "[Content_Types].xml",
@@ -163,6 +307,7 @@ export function createXlsxWorkbookBlob(sheetName: string, rows: XlsxCellValue[][
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
 </Types>`,
     },
     {
@@ -176,7 +321,9 @@ export function createXlsxWorkbookBlob(sheetName: string, rows: XlsxCellValue[][
       path: "xl/workbook.xml",
       content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets><sheet name="${safeSheetName}" sheetId="1" r:id="rId1"/></sheets>
+  <bookViews><workbookView/></bookViews>
+  <sheets><sheet name="${xmlEscape(sheetName)}" sheetId="1" r:id="rId1"/></sheets>
+  <definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">${printHeaders}</definedName></definedNames>
 </workbook>`,
     },
     {
@@ -184,11 +331,16 @@ export function createXlsxWorkbookBlob(sheetName: string, rows: XlsxCellValue[][
       content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`,
     },
     {
+      path: "xl/styles.xml",
+      content: createStylesXml(),
+    },
+    {
       path: "xl/worksheets/sheet1.xml",
-      content: createWorksheetXml(rows),
+      content: createWorksheetXml(table),
     },
   ];
 
@@ -207,7 +359,11 @@ export function createXlsxWorkbookBlob(sheetName: string, rows: XlsxCellValue[][
   }
 
   const centralDirectory = concatBytes(centralChunks);
-  const endOfCentralDirectory = createEndOfCentralDirectory(files.length, centralDirectory.length, offset);
+  const endOfCentralDirectory = createEndOfCentralDirectory(
+    files.length,
+    centralDirectory.length,
+    offset
+  );
   const workbook = concatBytes([...localChunks, centralDirectory, endOfCentralDirectory]);
 
   return new Blob([workbook], {

@@ -100,6 +100,21 @@ The Item Master export supports CSV, XLSX, and PDF formats. Each export uses the
 category, status, warehouse, and business-unit scope filters. Export requests are bounded to 5,000
 filtered rows; users must narrow filters before exporting larger result sets. The Item Master list
 and export show open putaway quantity and **In Transit** separately from available stock.
+For items with an inventory preview unit, CSV, XLSX, and PDF show the whole-unit equivalent below
+each nonzero stock quantity, using the saved unit label, just like the table (for example, `3,478`
+with `69 BOX (50)` beneath). Fractions of the preview unit are dropped; zero quantities and items
+without a nominated unit show only the base quantity. PDF uses the table's localized base display,
+including fractional transit quantities. CSV and XLSX retain exact base values; cells containing
+an equivalent are multiline text, while other quantity cells remain numeric. XLSX wraps these
+cells and PDF rows expand to keep long unit labels visible.
+PDF combines the item name and code in one column, with the code in smaller muted text beneath
+the name. Long names and codes wrap together within the item row. CSV and XLSX keep separate
+item-code and item-name columns.
+The XLSX sheet uses a dark header, alternating row shading, light row separators, and column
+widths suited to item names, quantities, and prices. Names and unit labels wrap with enough row
+height; preview units use smaller muted text below the base value. Numeric quantities use digit
+grouping and prices display two decimal places. The header and item-code/name columns stay frozen
+while scrolling, column filters cover all exported rows, and worksheet gridlines are hidden.
 The transit quantity includes eligible supplier load lists currently marked `in_transit`, using each
 line's saved `load_list_qty × qty_per_unit` conversion. It is company-wide and does not change with
 the selected business unit or warehouse. A shipment leaves this quantity when marked Arrived; it
@@ -1068,6 +1083,9 @@ refreshes when relevant load-list changes affect transit quantities.
 `inventoryPreviewUnit` is `null` when the item has no eligible nominated option. The server looks up
 nominations for the returned page only. `baseUnitCode` labels the transit breakdown using the
 already-loaded base unit; an unset unit uses the translated base-unit label.
+Enriched item responses, including CSV/XLSX/PDF export requests, also return the nullable
+`inventoryPreviewUnit` field. They derive it from the existing batched unit-option enrichment,
+without a separate lookup for each item. Export filters and the 5,000-item cap remain unchanged.
 
 #### PUT /api/items/[id]/unit-options/[unitOptionId]/inventory-preview
 

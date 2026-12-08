@@ -71,10 +71,14 @@ import {
   type OpenItemQuantityComposition,
 } from "@/components/items/ItemQuantityCompositionTrigger";
 import { createInventoryPreviewQuantityFormatter } from "@/lib/items/inventory-preview-quantity";
+import {
+  buildItemMasterExportRows,
+  createItemMasterCsvBlob,
+  createItemMasterPdfBlob,
+} from "@/lib/items/item-master-export";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { RESOURCES } from "@/constants/resources";
 import type { ItemWithStock } from "@/app/api/items/route";
-import type { XlsxCellValue } from "@/lib/export/xlsx-workbook";
 import type { ItemQuantityType } from "@/types/item-quantity-composition";
 
 const ConfirmDialog = dynamic(
@@ -371,12 +375,6 @@ function ItemsPageContent() {
     }
   };
 
-  const escapeCsvCell = (value: string | number | boolean | null | undefined) =>
-    `"${String(value ?? "").replaceAll('"', '""')}"`;
-
-  const getExportFileName = (format: ItemExportFormat) =>
-    `inventory-items-${new Date().toISOString().split("T")[0]}.${format}`;
-
   const downloadBlob = (blob: Blob, fileName: string) => {
     const link = document.createElement("a");
     const url = URL.createObjectURL(blob);
@@ -414,97 +412,6 @@ function ItemsPageContent() {
       discontinued: t("discontinued"),
     };
     return statusLabels[status] ?? t("unknown");
-  };
-
-  const getExportRows = (exportItems: ItemWithStock[]) =>
-    exportItems.map((item) => [
-      item.code,
-      item.name,
-      item.category,
-      item.uom || "",
-      item.onHand,
-      item.allocated,
-      item.putawayQty,
-      item.inTransitCompanyQty,
-      item.available,
-      getStatusLabel(item.status),
-      item.purchasePrice,
-      item.listPrice,
-    ]);
-
-  const downloadItemsCsv = (headers: string[], rows: XlsxCellValue[][]) => {
-    const csvContent = [
-      headers.map(escapeCsvCell).join(","),
-      ...rows.map((row) => row.map(escapeCsvCell).join(",")),
-    ].join("\n");
-
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    downloadBlob(blob, getExportFileName("csv"));
-  };
-
-  const downloadItemsXlsx = async (headers: string[], rows: XlsxCellValue[][]) => {
-    const { createXlsxWorkbookBlob } = await import("@/lib/export/xlsx-workbook");
-    const blob = createXlsxWorkbookBlob(t("title"), [headers, ...rows]);
-    downloadBlob(blob, getExportFileName("xlsx"));
-  };
-
-  const downloadItemsPdf = async (headers: string[], rows: XlsxCellValue[][]) => {
-    const { default: jsPDF } = await import("jspdf");
-    const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
-    const margin = 28;
-    const pageWidth = doc.internal.pageSize.getWidth();
-    const pageHeight = doc.internal.pageSize.getHeight();
-    const tableWidth = pageWidth - margin * 2;
-    const columnWidths = [58, 140, 76, 42, 48, 48, 58, 68, 58, 48, 58, 58];
-    const scale = tableWidth / columnWidths.reduce((sum, width) => sum + width, 0);
-    const widths = columnWidths.map((width) => width * scale);
-    const rowHeight = 24;
-    let y = margin;
-
-    const drawHeader = () => {
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(16);
-      doc.text(t("title"), margin, y);
-      y += 20;
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.text(new Date().toLocaleString(), margin, y);
-      y += 18;
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
-      let x = margin;
-      let headerLineCount = 1;
-      headers.forEach((header, index) => {
-        const lines: string[] = doc.splitTextToSize(header, widths[index] - 4);
-        doc.text(lines, x + 2, y);
-        headerLineCount = Math.max(headerLineCount, lines.length);
-        x += widths[index];
-      });
-      y += Math.max(rowHeight, headerLineCount * 10 + 8);
-      doc.line(margin, y - 8, pageWidth - margin, y - 8);
-      doc.setFont("helvetica", "normal");
-    };
-
-    drawHeader();
-
-    rows.forEach((row) => {
-      if (y + rowHeight > pageHeight - margin) {
-        doc.addPage();
-        y = margin;
-        drawHeader();
-      }
-
-      let x = margin;
-      row.forEach((value, index) => {
-        const text = String(value ?? "");
-        const lines = doc.splitTextToSize(text, widths[index] - 4).slice(0, 2);
-        doc.text(lines, x + 2, y);
-        x += widths[index];
-      });
-      y += rowHeight;
-    });
-
-    doc.save(getExportFileName("pdf"));
   };
 
   const handleExportItems = async (format: ItemExportFormat) => {
@@ -548,13 +455,27 @@ function ItemsPageContent() {
       }
 
       const headers = getExportColumns();
-      const rows = getExportRows(exportItems);
+      const rows = buildItemMasterExportRows(
+        exportItems,
+        getStatusLabel,
+        { stock: formatPreviewQuantity, transit: formatTransitQuantity },
+        format
+      );
+      const generatedAt = new Date();
+      const filename = `inventory-items-${generatedAt.toISOString().split("T")[0]}.${format}`;
       if (format === "csv") {
-        downloadItemsCsv(headers, rows);
+        downloadBlob(createItemMasterCsvBlob(headers, rows), filename);
       } else if (format === "xlsx") {
-        await downloadItemsXlsx(headers, rows);
+        const { createItemMasterXlsxBlob } = await import("@/lib/items/item-master-xlsx-export");
+        downloadBlob(createItemMasterXlsxBlob(t("title"), headers, rows), filename);
       } else {
-        await downloadItemsPdf(headers, rows);
+        const pdf = await createItemMasterPdfBlob(
+          t("title"),
+          generatedAt.toLocaleString(locale),
+          headers,
+          rows
+        );
+        downloadBlob(pdf, filename);
       }
       toast.success(t("exportSuccess"));
     } catch {

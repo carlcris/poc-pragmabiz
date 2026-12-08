@@ -6,7 +6,7 @@ import { requireRequestContext } from "@/lib/auth/requestContext";
 import { RESOURCES } from "@/constants/resources";
 import { GRANULAR_CAPABILITIES } from "@/constants/granular-permissions";
 import type { CreateItemRequest, Item, ItemPriceTier } from "@/types/item";
-import type { ItemInventoryRow } from "@/types/item-inventory";
+import type { InventoryPreviewUnit, ItemInventoryRow } from "@/types/item-inventory";
 import type { Database } from "@/types/database.types";
 import { insertItemUnitOptionWithRetry } from "@/lib/items/insertItemUnitOption";
 import { DEFAULT_PRICE_TIER_CODE } from "@/lib/pricing/itemPriceTiers";
@@ -40,6 +40,7 @@ export type ItemWithStock = {
   putawayQty: number;
   // Company-wide supplier shipments; null when transit was not requested.
   inTransitCompanyQty: number | null;
+  inventoryPreviewUnit: InventoryPreviewUnit | null;
   reorderPoint: number;
   maxStockLevel: number;
   status: "normal" | "low_stock" | "out_of_stock" | "overstock" | "discontinued";
@@ -58,6 +59,10 @@ export type ItemWithStock = {
 };
 
 type ItemStatus = ItemWithStock["status"];
+
+type DbItemInventoryUnitOptionRow = DbItemUnitOptionRow & {
+  is_inventory_preview: boolean;
+};
 
 type ItemsRpcRow = {
   id: string;
@@ -452,10 +457,10 @@ const fetchItemUnitOptionsByItemId = async (
   companyId: string,
   itemIds: string[]
 ) => {
-  const emptyMap = new Map<string, DbItemUnitOptionRow[]>();
+  const emptyMap = new Map<string, DbItemInventoryUnitOptionRow[]>();
   if (itemIds.length === 0) return emptyMap;
   const uniqueItemIds = [...new Set(itemIds)];
-  const rowsByItemId = new Map<string, DbItemUnitOptionRow[]>();
+  const rowsByItemId = new Map<string, DbItemInventoryUnitOptionRow[]>();
 
   for (let startIndex = 0; startIndex < uniqueItemIds.length; startIndex += ID_FILTER_CHUNK_SIZE) {
     const itemIdChunk = uniqueItemIds.slice(startIndex, startIndex + ID_FILTER_CHUNK_SIZE);
@@ -472,6 +477,7 @@ const fetchItemUnitOptionsByItemId = async (
         is_base,
         is_default,
         is_active,
+        is_inventory_preview,
         sort_order,
         units_of_measure (
           id,
@@ -489,7 +495,7 @@ const fetchItemUnitOptionsByItemId = async (
       throw new Error(error.message);
     }
 
-    for (const row of (data || []) as DbItemUnitOptionRow[]) {
+    for (const row of (data || []) as DbItemInventoryUnitOptionRow[]) {
       const existingRows = rowsByItemId.get(row.item_id) || [];
       existingRows.push(row);
       rowsByItemId.set(row.item_id, existingRows);
@@ -911,17 +917,23 @@ id,
     );
     const itemsWithStock: ItemWithStock[] = rows.map((row) => {
       const priceTiers = priceTiersByItemId.get(row.id) || [];
+      const unitOptionRows = unitOptionRowsByItemId.get(row.id) || [];
+      const unitOptions = sortItemUnitOptions(
+        unitOptionRows.map((unitOptionRow) =>
+          transformItemUnitOptionRow(unitOptionRow, row.uom_code || "")
+        )
+      );
+      const previewOptionRow = unitOptionRows.find(
+        (option) => option.is_inventory_preview && option.is_active && !option.is_base
+      );
+      const previewOption = previewOptionRow
+        ? unitOptions.find((option) => option.id === previewOptionRow.id)
+        : null;
       return {
         id: row.id,
         code: row.item_code,
         supplierCode: row.supplier_code,
-        primaryBarcode: getPrimaryItemUnitOption(
-          sortItemUnitOptions(
-            (unitOptionRowsByItemId.get(row.id) || []).map((unitOptionRow) =>
-              transformItemUnitOptionRow(unitOptionRow, row.uom_code || "")
-            )
-          )
-        )?.barcode,
+        primaryBarcode: getPrimaryItemUnitOption(unitOptions)?.barcode,
         name: row.item_name,
         chineseName: row.item_name_cn || undefined,
         category: row.category_name || "",
@@ -933,6 +945,9 @@ id,
         available: row.available,
         putawayQty: row.putaway_qty,
         inTransitCompanyQty: includeTransit ? Number(row.in_transit_company_qty) : null,
+        inventoryPreviewUnit: previewOption
+          ? { displayLabel: previewOption.displayLabel, qtyPerUnit: previewOption.qtyPerUnit }
+          : null,
         reorderPoint: row.reorder_point,
         maxStockLevel: row.max_stock_level,
         status: row.status,

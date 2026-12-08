@@ -37,6 +37,20 @@ const row = {
   purchase_price: 99,
   custom_fields: { large: "unused" },
 };
+const inventoryUnitOption = {
+  id: "preview-option",
+  item_id: "item",
+  uom_id: "box",
+  option_label: null as string | null,
+  qty_per_unit: "50",
+  barcode: "0000000001",
+  is_base: false,
+  is_default: false,
+  is_active: true,
+  is_inventory_preview: true,
+  sort_order: 1,
+  units_of_measure: { id: "box", code: "BOX", name: "Box", symbol: null },
+};
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.allowed = false;
@@ -222,13 +236,13 @@ it.each([
 });
 
 it.each([
-  { suffix: "", count: 1 },
-  { suffix: "&exportMode=csv", count: 501 },
-  { suffix: "&exportMode=xlsx", count: 1001 },
-  { suffix: "&exportMode=pdf", count: 5000 },
+  { suffix: "", count: 1, optionLabel: null },
+  { suffix: "&exportMode=csv", count: 501, optionLabel: null },
+  { suffix: "&exportMode=xlsx", count: 1001, optionLabel: "BOX(50)" },
+  { suffix: "&exportMode=pdf", count: 5000, optionLabel: "Small carton" },
 ])(
   "keeps full pricing and transit expansion for $suffix ($count rows)",
-  async ({ suffix, count }) => {
+  async ({ suffix, count, optionLabel }) => {
     const rows = Array.from({ length: count }, (_, index) => ({
       ...row,
       id: index === 0 ? "item" : `item-${index}`,
@@ -239,16 +253,30 @@ it.each([
       data: suffix ? { rows, total_count: count } : rows,
       error: null,
     });
+    const unitOptionSelect = vi.fn();
+    const unitOptionIn = vi.fn();
+    const unitOptionFilters = vi.fn();
     mocks.from.mockImplementation((table: string) => {
       let setting = "";
+      let itemIds: string[] = [];
       const builder = {
-        select: () => builder,
+        select: (projection: string) => {
+          if (table === "item_unit_options") unitOptionSelect(projection);
+          return builder;
+        },
         eq: (column: string, value: string) => {
           if (column === "setting_key") setting = value;
           return builder;
         },
-        in: () => builder,
-        is: () => builder,
+        in: (column: string, values: string[]) => {
+          if (table === "item_unit_options") unitOptionIn(column, values);
+          itemIds = values;
+          return builder;
+        },
+        is: (column: string, value: null) => {
+          if (table === "item_unit_options") unitOptionFilters(column, value);
+          return builder;
+        },
         lte: () => builder,
         or: () => builder,
         order: () => builder,
@@ -273,7 +301,9 @@ it.each([
                       is_active: true,
                     },
                   ]
-                : [],
+                : table === "item_unit_options" && itemIds.includes("item")
+                  ? [{ ...inventoryUnitOption, option_label: optionLabel }]
+                  : [],
             error: null,
           }).then(resolve),
       };
@@ -289,10 +319,21 @@ it.each([
       listPrice: 25,
       customFields: { large: "unused" },
       inTransitCompanyQty: suffix ? 125.5 : null,
+      inventoryPreviewUnit: { displayLabel: optionLabel ?? "BOX (50 PCS)", qtyPerUnit: 50 },
     });
+    if (count > 1) expect(body.data[1].inventoryPreviewUnit).toBeNull();
     expect(body.data).toHaveLength(count);
     expect(body.data[0].priceTiers).toHaveLength(1);
     expect(mocks.from).toHaveBeenCalledWith("item_unit_options");
+    const expectedChunks = Math.ceil(count / 100);
+    expect(unitOptionSelect).toHaveBeenCalledTimes(expectedChunks);
+    expect(unitOptionSelect).toHaveBeenCalledWith(expect.stringContaining("is_inventory_preview"));
+    expect(unitOptionIn).toHaveBeenCalledTimes(expectedChunks);
+    expect(unitOptionIn.mock.calls.every(([, itemIds]) => itemIds.length <= 100)).toBe(true);
+    expect(unitOptionFilters).toHaveBeenCalledWith("deleted_at", null);
+    expect(mocks.from.mock.calls.filter(([table]) => table === "item_unit_options")).toHaveLength(
+      expectedChunks
+    );
     if (suffix) {
       expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("get_items_enhanced_export", {
         p_company_id: "company",
@@ -325,6 +366,43 @@ it.each(["view=inventory", "exportMode=csv", "exportMode=xlsx", "exportMode=pdf"
     expect(mocks.capabilities).not.toHaveBeenCalled();
   }
 );
+
+it.each([
+  { name: "unnominated", is_inventory_preview: false, is_active: true, is_base: false },
+  { name: "inactive", is_inventory_preview: true, is_active: false, is_base: false },
+  { name: "base", is_inventory_preview: true, is_active: true, is_base: true },
+])("omits an $name unit from export preview metadata", async (flags) => {
+  mocks.rpc.mockResolvedValue({ data: { rows: [row], total_count: 1 }, error: null });
+  mocks.from.mockImplementation((table: string) => {
+    let setting = "";
+    const builder = {
+      select: () => builder,
+      eq: (column: string, value: string) => {
+        if (column === "setting_key") setting = value;
+        return builder;
+      },
+      in: () => builder,
+      is: () => builder,
+      lte: () => builder,
+      or: () => builder,
+      order: () => builder,
+      maybeSingle: async () => ({
+        data: { value: setting === "timezone" ? "Asia/Manila" : "standard" },
+        error: null,
+      }),
+      then: (resolve: (result: unknown) => unknown) =>
+        Promise.resolve({
+          data: table === "item_unit_options" ? [{ ...inventoryUnitOption, ...flags }] : [],
+          error: null,
+        }).then(resolve),
+    };
+    return builder;
+  });
+
+  const response = await GET(new NextRequest("http://localhost/api/items?exportMode=csv"));
+  expect(response.status).toBe(200);
+  expect((await response.json()).data[0].inventoryPreviewUnit).toBeNull();
+});
 
 it("refuses exports exceeding 5000 rows before further enrichment", async () => {
   mocks.rpc.mockResolvedValue({ data: { rows: [], total_count: 5001 }, error: null });
