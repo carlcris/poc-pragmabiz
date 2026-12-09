@@ -50,6 +50,7 @@ export function InventoryItemMobileList({
   const renderPreviewQuantity = (item: ItemInventoryRow, baseQuantity: number) => (
     <InventoryPreviewQuantity
       baseQuantity={baseQuantity}
+      baseUnitCode={item.baseUnitCode}
       previewUnit={item.inventoryPreviewUnit}
       formatPreviewQuantity={formatPreviewQuantity}
     />

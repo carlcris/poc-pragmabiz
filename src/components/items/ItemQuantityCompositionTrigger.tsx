@@ -2,7 +2,6 @@
 
 import { useTranslations } from "next-intl";
 import { InventoryPreviewQuantity } from "@/components/items/InventoryPreviewQuantity";
-import { cn } from "@/lib/utils";
 import type { InventoryPreviewQuantityFormatter } from "@/lib/items/inventory-preview-quantity";
 import type { ItemInventoryRow } from "@/types/item-inventory";
 import type { ItemQuantityType } from "@/types/item-quantity-composition";
@@ -30,12 +29,15 @@ export function ItemQuantityCompositionTrigger({
 }: ItemQuantityCompositionTriggerProps) {
   const t = useTranslations("itemQuantityComposition");
   const baseQuantity = quantityType === "on_hand" ? item.onHand : item.available;
-  const labelValues = { item: item.name, quantity: formatPreviewQuantity.formatBase(baseQuantity) };
+  const labelValues = {
+    item: item.name,
+    quantity: `${formatPreviewQuantity.formatBase(baseQuantity)} ${item.baseUnitCode}`.trimEnd(),
+  };
 
   return (
     <button
       type="button"
-      className="min-h-11 rounded-sm text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0"
+      className="min-h-11 rounded-sm text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0 md:text-right"
       aria-haspopup="dialog"
       aria-label={
         quantityType === "on_hand" ? t("openOnHand", labelValues) : t("openAvailable", labelValues)
@@ -47,13 +49,12 @@ export function ItemQuantityCompositionTrigger({
     >
       <InventoryPreviewQuantity
         baseQuantity={baseQuantity}
+        baseUnitCode={item.baseUnitCode}
         previewUnit={item.inventoryPreviewUnit}
         formatPreviewQuantity={formatPreviewQuantity}
-      >
-        {(quantity) => (
-          <span className={cn("underline underline-offset-4", quantityClassName)}>{quantity}</span>
-        )}
-      </InventoryPreviewQuantity>
+        baseClassName={quantityClassName}
+        underlineQuantity
+      />
     </button>
   );
 }

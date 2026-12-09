@@ -95,18 +95,31 @@ only from 1280px and stacks above it on narrower screens.
 The item details and edit screens render the generated base-unit barcode as a linear Code 128
 symbol. Warehouse workflow labels use item-batch QR payloads containing only `itemId` and `batchNumber`.
 
+**Inventory quantity labels**:
+On desktop and phones, Item Master shows each item's base-unit code beside **On Hand**,
+**Allocated**, **Putaway Qty**, **In Transit**, and **Available**, including zero quantities
+(for example, `1,000 STICK` or `0 STICK`). The unit is set in smaller type, centered on the
+figure, and never wraps away from it; when a quantity opens a breakdown, only the figure is
+underlined. Any nominated preview-unit equivalent remains on a separate line below the base
+quantity, kept on one line from tablet width up. In Transit retains fractional base quantities.
+
 **Exports**:
 The Item Master export supports CSV, XLSX, and PDF formats. Each export uses the current search,
 category, status, warehouse, and business-unit scope filters. Export requests are bounded to 5,000
 filtered rows; users must narrow filters before exporting larger result sets. The Item Master list
-and export show open putaway quantity and **In Transit** separately from available stock.
+and export show open putaway quantity and **In Transit** separately from available stock. All
+five export quantity columns include the item's base-unit code beside the quantity, including
+zero values. There is no separate Unit/UOM column in any export format.
 For items with an inventory preview unit, CSV, XLSX, and PDF show the whole-unit equivalent below
-each nonzero stock quantity, using the saved unit label, just like the table (for example, `3,478`
+each nonzero stock quantity, using the same conversion rule as the table (for example, `3,478 PCS`
 with `69 BOX (50)` beneath). Fractions of the preview unit are dropped; zero quantities and items
-without a nominated unit show only the base quantity. PDF uses the table's localized base display,
-including fractional transit quantities. CSV and XLSX retain exact base values; cells containing
-an equivalent are multiline text, while other quantity cells remain numeric. XLSX wraps these
-cells and PDF rows expand to keep long unit labels visible.
+without a nominated unit show only the base quantity and unit. PDF uses the table's localized base
+display, including fractional transit quantities. PDF quantity columns are right-aligned, with the
+unit in smaller bold type centered beside the figure; the equivalent stays on one line and only
+wraps when a long saved label cannot fit even at a reduced size. CSV and XLSX retain exact base values. CSV
+quantity cells contain the value and unit as text. In XLSX, cells containing an equivalent are
+multiline text, while other quantity cells remain numeric with a number format that displays the
+unit. XLSX wraps these cells and PDF rows expand to keep long unit labels visible.
 PDF combines the item name and code in one column, with the code in smaller muted text beneath
 the name. Long names and codes wrap together within the item row. CSV and XLSX keep separate
 item-code and item-name columns.

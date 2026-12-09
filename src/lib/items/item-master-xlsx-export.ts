@@ -8,7 +8,6 @@ const itemMasterColumns = [
   { width: 20, format: "text" }, // Item Code
   { width: 44, format: "text" }, // Item Name
   { width: 22, format: "text" }, // Category
-  { width: 12, format: "text" }, // Unit
   { width: 21, format: "quantity" }, // On Hand
   { width: 21, format: "quantity" }, // Allocated
   { width: 21, format: "quantity" }, // Putaway Qty
@@ -22,12 +21,14 @@ const itemMasterColumns = [
 export function createItemMasterXlsxBlob(
   title: string,
   headers: string[],
-  rows: XlsxCellValue[][]
+  rows: XlsxCellValue[][],
+  quantityUnitCodes: readonly string[]
 ) {
   return createXlsxWorkbookBlob({
     sheetName: title,
     headers,
     rows,
+    quantityUnitCodes,
     columns: itemMasterColumns,
     frozenColumns: 2,
   });

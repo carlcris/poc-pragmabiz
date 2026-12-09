@@ -21,13 +21,11 @@ export function ItemStockInTransitQuantity({
   const quantity = (
     <InventoryPreviewQuantity
       baseQuantity={item.inTransitCompanyQty}
+      baseUnitCode={item.baseUnitCode}
       previewUnit={item.inventoryPreviewUnit}
       formatPreviewQuantity={formatQuantity}
-    >
-      {(value) => (
-        <span className={hasTransit ? "underline underline-offset-4" : undefined}>{value}</span>
-      )}
-    </InventoryPreviewQuantity>
+      underlineQuantity={hasTransit}
+    />
   );
 
   if (!hasTransit) return quantity;
@@ -35,11 +33,12 @@ export function ItemStockInTransitQuantity({
   return (
     <button
       type="button"
-      className="min-h-11 rounded-sm text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0"
+      className="min-h-11 rounded-sm text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0 md:text-right"
       aria-haspopup="dialog"
       aria-label={t("openInTransit", {
         item: item.name,
-        quantity: formatQuantity.formatBase(item.inTransitCompanyQty),
+        quantity:
+          `${formatQuantity.formatBase(item.inTransitCompanyQty)} ${item.baseUnitCode}`.trimEnd(),
       })}
       onClick={(event) => {
         event.stopPropagation();

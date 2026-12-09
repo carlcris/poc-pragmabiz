@@ -82,6 +82,7 @@ import { createInventoryPreviewQuantityFormatter } from "@/lib/items/inventory-p
 import { getItemActivationErrorMessage } from "@/lib/items/item-activation-errors";
 import {
   buildItemMasterExportRows,
+  buildItemMasterPdfRows,
   createItemMasterCsvBlob,
   createItemMasterPdfBlob,
 } from "@/lib/items/item-master-export";
@@ -418,7 +419,6 @@ function ItemsPageContent() {
     t("itemCode"),
     t("itemName"),
     t("category"),
-    t("uom"),
     t("onHand"),
     t("allocated"),
     t("putawayQty"),
@@ -482,25 +482,35 @@ function ItemsPageContent() {
       }
 
       const headers = getExportColumns();
-      const rows = buildItemMasterExportRows(
-        exportItems,
-        getStatusLabel,
-        { stock: formatPreviewQuantity, transit: formatTransitQuantity },
-        format
-      );
+      const stockFormatters = { stock: formatPreviewQuantity, transit: formatTransitQuantity };
       const generatedAt = new Date();
       const filename = `inventory-items-${generatedAt.toISOString().split("T")[0]}.${format}`;
       if (format === "csv") {
+        const rows = buildItemMasterExportRows(exportItems, getStatusLabel, stockFormatters, "csv");
         downloadBlob(createItemMasterCsvBlob(headers, rows), filename);
       } else if (format === "xlsx") {
+        const rows = buildItemMasterExportRows(
+          exportItems,
+          getStatusLabel,
+          stockFormatters,
+          "xlsx"
+        );
         const { createItemMasterXlsxBlob } = await import("@/lib/items/item-master-xlsx-export");
-        downloadBlob(createItemMasterXlsxBlob(t("title"), headers, rows), filename);
+        downloadBlob(
+          createItemMasterXlsxBlob(
+            t("title"),
+            headers,
+            rows,
+            exportItems.map(({ uom }) => uom)
+          ),
+          filename
+        );
       } else {
         const pdf = await createItemMasterPdfBlob(
           t("title"),
           generatedAt.toLocaleString(locale),
           headers,
-          rows
+          buildItemMasterPdfRows(exportItems, getStatusLabel, stockFormatters)
         );
         downloadBlob(pdf, filename);
       }
@@ -933,6 +943,7 @@ function ItemsPageContent() {
                       <TableCell className="text-right text-blue-700 dark:text-blue-400">
                         <InventoryPreviewQuantity
                           baseQuantity={item.allocated}
+                          baseUnitCode={item.baseUnitCode}
                           previewUnit={item.inventoryPreviewUnit}
                           formatPreviewQuantity={formatPreviewQuantity}
                         />
@@ -940,6 +951,7 @@ function ItemsPageContent() {
                       <TableCell className="text-right text-purple-600">
                         <InventoryPreviewQuantity
                           baseQuantity={item.putawayQty}
+                          baseUnitCode={item.baseUnitCode}
                           previewUnit={item.inventoryPreviewUnit}
                           formatPreviewQuantity={formatPreviewQuantity}
                         />

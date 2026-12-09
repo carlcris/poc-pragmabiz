@@ -12,9 +12,12 @@ type XlsxTable = {
   sheetName: string;
   headers: string[];
   rows: XlsxCellValue[][];
+  quantityUnitCodes: readonly string[];
   columns: readonly XlsxColumn[];
   frozenColumns: number;
 };
+
+type XlsxUnitFormats = Map<string, { id: number; code: string; styleIndex: number }>;
 
 const textEncoder = new TextEncoder();
 const bodyFont = "Calibri";
@@ -22,6 +25,10 @@ const bodyLineHeight = 14;
 const bodyRowHeight = 24;
 const headerRowHeight = 32;
 const maxRowHeight = 409;
+const bodyFillIds = [0, 3];
+const baseCellStyleCount = 2 + bodyFormats.length * bodyFillIds.length;
+const fractionalQuantityFormat = "#,##0.####";
+const fractionalQuantityFormatId = 164;
 
 const crcTable = new Uint32Array(256);
 for (let n = 0; n < 256; n += 1) {
@@ -60,6 +67,8 @@ function columnName(index: number) {
   return result;
 }
 
+const estimateTextWidth = (text: string) => text.replace(/[^\u0000-\u00ff]|[MW]/g, "00").length;
+
 function estimateLineCount(text: string, width: number) {
   // Excel's width is measured in digits. Allow room for the indent and wide glyphs.
   const available = Math.max(1, width - 4);
@@ -68,7 +77,7 @@ function estimateLineCount(text: string, width: number) {
     let used = 0;
     count += 1;
     for (const word of line.match(/\S+/g) ?? []) {
-      const wordWidth = word.replace(/[^\u0000-\u00ff]|[MW]/g, "00").length;
+      const wordWidth = estimateTextWidth(word);
       if (used > 0 && used + 1 + wordWidth > available) {
         count += 1;
         used = 0;
@@ -96,7 +105,36 @@ function inlineTextXml(text: string, format: XlsxColumnFormat) {
   ].join("");
 }
 
-function createWorksheetXml({ headers, rows, columns, frozenColumns }: XlsxTable) {
+function getQuantityUnitStyle(
+  unitFormats: XlsxUnitFormats,
+  unit: string,
+  whole: boolean,
+  stripe: number
+) {
+  const key = (whole ? "0" : "1") + unit;
+  let unitFormat = unitFormats.get(key);
+  if (!unitFormat) {
+    // Quote literal text, escaping embedded quotes outside the quoted spans.
+    const suffix = (" " + unit)
+      .split('"')
+      .map((part) => '"' + part + '"')
+      .join('\\"');
+    unitFormat = {
+      id: fractionalQuantityFormatId + 1 + unitFormats.size,
+      code: (whole ? "#,##0" : fractionalQuantityFormat) + suffix,
+      styleIndex: baseCellStyleCount + unitFormats.size * bodyFillIds.length,
+    };
+    unitFormats.set(key, unitFormat);
+  }
+  return unitFormat.styleIndex + stripe;
+}
+
+function createWorksheetXml(
+  { headers, rows, quantityUnitCodes, columns, frozenColumns }: XlsxTable,
+  unitFormats: XlsxUnitFormats
+) {
+  const columnWidths = columns.map(({ width }) => width);
+  const quantityWidthFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
   const range = `A1:${columnName(headers.length - 1)}${rows.length + 1}`;
   const firstScrollableCell = `${columnName(frozenColumns)}2`;
   const headerHeight = Math.max(
@@ -114,6 +152,8 @@ function createWorksheetXml({ headers, rows, columns, frozenColumns }: XlsxTable
   const bodyRows = rows
     .map((row, rowIndex) => {
       const rowNumber = rowIndex + 2;
+      const unit = quantityUnitCodes[rowIndex];
+      const stripe = rowIndex % bodyFillIds.length;
       let lineCount = 1;
       const cells = row
         .map((cell, columnIndex) => {
@@ -123,7 +163,16 @@ function createWorksheetXml({ headers, rows, columns, frozenColumns }: XlsxTable
             format === "quantity" && typeof cell === "number" && Number.isInteger(cell)
               ? "wholeQuantity"
               : format;
-          const style = 2 + bodyFormats.indexOf(cellFormat) + (rowIndex % 2) * bodyFormats.length;
+          let style = 2 + bodyFormats.indexOf(cellFormat) + stripe * bodyFormats.length;
+          if (format === "quantity" && typeof cell === "number" && unit) {
+            style = getQuantityUnitStyle(unitFormats, unit, cellFormat === "wholeQuantity", stripe);
+            // Numeric display formats do not wrap. Widen only when a formatted quantity needs room.
+            const label = quantityWidthFormatter.format(cell) + " " + unit;
+            columnWidths[columnIndex] = Math.max(
+              columnWidths[columnIndex],
+              estimateTextWidth(label) + 4
+            );
+          }
           const attributes = `r="${ref}" s="${style}"`;
           if (cell === null || cell === undefined) {
             return `<c ${attributes}/>`;
@@ -146,9 +195,9 @@ function createWorksheetXml({ headers, rows, columns, frozenColumns }: XlsxTable
     })
     .join("");
 
-  const columnWidths = columns
+  const columnWidthsXml = columnWidths
     .map(
-      ({ width }, index) =>
+      (width, index) =>
         `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`
     )
     .join("");
@@ -163,7 +212,7 @@ function createWorksheetXml({ headers, rows, columns, frozenColumns }: XlsxTable
     <selection pane="${activePane}" activeCell="${firstScrollableCell}" sqref="${firstScrollableCell}"/>
   </sheetView></sheetViews>
   <sheetFormatPr defaultRowHeight="${bodyRowHeight}"/>
-  <cols>${columnWidths}</cols>
+  <cols>${columnWidthsXml}</cols>
   <sheetData><row r="1" ht="${headerHeight}" customHeight="1">${headerCells}</row>${bodyRows}</sheetData>
   <autoFilter ref="${range}"/>
   <pageMargins left="0.3" right="0.3" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>
@@ -171,25 +220,33 @@ function createWorksheetXml({ headers, rows, columns, frozenColumns }: XlsxTable
 </worksheet>`;
 }
 
-function createStylesXml() {
+function bodyStyleXml(numberFormatId: number, fillId: number, align: "left" | "right") {
+  return `<xf numFmtId="${numberFormatId}" fontId="0" fillId="${fillId}" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${align}" vertical="center" indent="1" wrapText="1"/></xf>`;
+}
+
+function createStylesXml(unitFormats: XlsxUnitFormats) {
   const formatIds: Record<XlsxBodyFormat, number> = {
     text: 0,
-    quantity: 164,
+    quantity: fractionalQuantityFormatId,
     price: 4,
     wholeQuantity: 3,
   };
-  const bodyStyles = [0, 3]
-    .flatMap((fillId) =>
-      bodyFormats.map((format) => {
-        const align = format === "text" ? "left" : "right";
-        return `<xf numFmtId="${formatIds[format]}" fontId="0" fillId="${fillId}" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${align}" vertical="center" indent="1" wrapText="1"/></xf>`;
-      })
+  const bodyStyles = bodyFillIds.flatMap((fillId) =>
+    bodyFormats.map((format) =>
+      bodyStyleXml(formatIds[format], fillId, format === "text" ? "left" : "right")
     )
-    .join("");
+  );
+  const numberFormats = [
+    `<numFmt numFmtId="${fractionalQuantityFormatId}" formatCode="${fractionalQuantityFormat}"/>`,
+  ];
+  for (const { id, code } of unitFormats.values()) {
+    numberFormats.push(`<numFmt numFmtId="${id}" formatCode="${xmlEscape(code)}"/>`);
+    bodyStyles.push(...bodyFillIds.map((fillId) => bodyStyleXml(id, fillId, "right")));
+  }
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.####"/></numFmts>
+  <numFmts count="${numberFormats.length}">${numberFormats.join("")}</numFmts>
   <fonts count="2">
     <font><sz val="11"/><color rgb="FF0F172A"/><name val="${bodyFont}"/></font>
     <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="${bodyFont}"/></font>
@@ -202,10 +259,10 @@ function createStylesXml() {
   </fills>
   <borders count="2"><border/><border><bottom style="thin"><color rgb="FFE2E8F0"/></bottom></border></borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="${2 + bodyFormats.length * 2}">
+  <cellXfs count="${2 + bodyStyles.length}">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1" wrapText="1"/></xf>
-    ${bodyStyles}
+    ${bodyStyles.join("")}
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -296,8 +353,13 @@ function createEndOfCentralDirectory(
 }
 
 export function createXlsxWorkbookBlob(table: XlsxTable) {
+  if (table.quantityUnitCodes.length !== table.rows.length) {
+    throw new Error("Each workbook row needs a corresponding quantity unit code");
+  }
   const sheetName = table.sheetName.slice(0, 31) || "Sheet1";
   const printHeaders = xmlEscape(`'${sheetName.replaceAll("'", "''")}'!$1:$1`);
+  const unitFormats: XlsxUnitFormats = new Map();
+  const worksheetXml = createWorksheetXml(table, unitFormats);
   const files = [
     {
       path: "[Content_Types].xml",
@@ -336,11 +398,11 @@ export function createXlsxWorkbookBlob(table: XlsxTable) {
     },
     {
       path: "xl/styles.xml",
-      content: createStylesXml(),
+      content: createStylesXml(unitFormats),
     },
     {
       path: "xl/worksheets/sheet1.xml",
-      content: createWorksheetXml(table),
+      content: worksheetXml,
     },
   ];
 

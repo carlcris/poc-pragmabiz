@@ -22,7 +22,8 @@ vi.mock("react", async (original) => ({
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/hooks/useMediaQuery", () => ({ useMediaQuery: () => mocks.isTableLayout }));
 vi.mock("next-intl", () => ({
-  useTranslations: () => (key: string) => key,
+  useTranslations: () => (key: string, values?: { quantity?: string }) =>
+    values?.quantity ? `${key} ${values.quantity}` : key,
   useLocale: () => "en-US",
 }));
 vi.mock("@/hooks/useCurrency", () => ({
@@ -82,6 +83,8 @@ vi.mock("@/components/permissions/PermissionGuard", () => ({
 vi.mock("@/components/warehouses/WarehouseSelect", () => ({ WarehouseSelect: () => null }));
 vi.mock("@/components/items/ItemCategorySelect", () => ({ ItemCategorySelect: () => null }));
 vi.mock("@/components/items/ItemImage", () => ({ ItemImage: () => null }));
+
+const PCS_UNIT = '<span class="text-xs font-semibold leading-none tracking-wide">PCS</span></span>';
 beforeEach(() => {
   mocks.effects = [];
   mocks.fetching = false;
@@ -164,10 +167,10 @@ it.each([true, false])(
     mocks.isTableLayout = isTableLayout;
     const html = renderToStaticMarkup(<ItemsPage />);
     expect(html).toMatch(
-      /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="openOnHand"[^>]*><span[^>]*>8<\/span>/
+      /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="openOnHand 8 PCS"[^>]*><span[^>]*><span class="underline underline-offset-4">8<\/span><span class="text-xs font-semibold leading-none tracking-wide">PCS<\/span><\/span>/
     );
     expect(html).toMatch(
-      /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="openAvailable"[^>]*><span[^>]*>6<\/span>/
+      /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="openAvailable 6 PCS"[^>]*><span[^>]*><span class="underline underline-offset-4">6<\/span><span[^>]*>PCS<\/span><\/span>/
     );
     expect(html).not.toContain("On Hand Breakdown");
   }
@@ -187,21 +190,27 @@ it.each([true, false])(
     };
     const html = renderToStaticMarkup(<ItemsPage />);
     const onHandPreview = html.match(
-      /<(?:td|dd)[^>]*><button[^>]*><span[^>]*>1,000<\/span><span class="([^"]+)">20 BOX \(50\)<\/span>/
+      /<(?:td|dd)[^>]*><button[^>]*><span class="([^"]+)"><span[^>]*>1,000<\/span><span[^>]*>PCS<\/span><\/span><span class="([^"]+)">20 BOX \(50\)<\/span>/
     );
-    expect(onHandPreview?.[1].split(" ")).toContain("block");
+    // The base figure and its unit share one line; the equivalent sits on its own line below.
+    expect(onHandPreview?.[1].split(" ")).toEqual(
+      expect.arrayContaining(["inline-flex", "items-center", "whitespace-nowrap"])
+    );
+    expect(onHandPreview?.[2].split(" ")).toEqual(
+      expect.arrayContaining(["block", "md:whitespace-nowrap"])
+    );
     expect(html).toContain("4 BOX (50)");
     expect(html).toContain("7 BOX (50)");
     expect(html).toMatch(
-      /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="openInTransit"[^>]*><span[^>]*>250\.5<\/span>/
+      /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="openInTransit 250\.5 PCS"[^>]*><span[^>]*><span class="underline underline-offset-4">250\.5<\/span><span[^>]*>PCS<\/span><\/span>/
     );
     expect(html).toContain("5 BOX (50)");
     expect(html).toContain("16 BOX (50)");
     // The wrapping parentheses are gone; the saved label keeps its own pack size.
     expect(html).not.toContain("(20 BOX (50))");
-    // Base figures are whole units grouped for the locale, the same rule as the breakdown dialog.
-    expect(html).toContain("1,000");
-    expect(html).not.toMatch(/>1000</);
+    expect(html).toContain(`>200</span>${PCS_UNIT}`);
+    expect(html).toContain(`>350</span>${PCS_UNIT}`);
+    expect(html).toContain(`>800</span>${PCS_UNIT}`);
     expect(html.match(/BOX \(50\)/g)).toHaveLength(5);
   }
 );
@@ -212,8 +221,10 @@ it.each([true, false])(
     mocks.isTableLayout = isTableLayout;
     const html = renderToStaticMarkup(<ItemsPage />);
     expect(html).toContain("inTransitCompany");
-    expect(html).toMatch(/<(?:td|dd)[^>]*><span>0<\/span><\/(?:td|dd)>/);
-    expect(html).not.toContain('aria-label="openInTransit"');
+    expect(html).toMatch(
+      /<(?:td|dd)[^>]*><span[^>]*><span>0<\/span><span[^>]*>PCS<\/span><\/span><\/(?:td|dd)>/
+    );
+    expect(html).not.toContain('aria-label="openInTransit');
   }
 );
 
@@ -233,7 +244,7 @@ it.each([true, false])(
     const stockValues = isTableLayout
       ? html.match(/<tbody[^>]*>(.*?)<\/tbody>/)?.[1]
       : html.match(/<dl[^>]*>(.*?)<\/dl>/)?.[1];
-    expect(stockValues?.match(/>0</g)).toHaveLength(5);
+    expect(stockValues?.match(/>0<\/span><span[^>]*>PCS</g)).toHaveLength(5);
     expect(html).not.toContain("BOX (50)");
   }
 );
@@ -309,7 +320,7 @@ it.each([true, false])(
       available: 800,
     };
     const html = renderToStaticMarkup(<ItemsPage />);
-    expect(html).toContain("1,000");
+    expect(html).toContain(`>1,000</span>${PCS_UNIT}`);
     expect(html).not.toContain("1000.75");
     expect(html).not.toContain("1,000.75");
     expect(html).not.toContain("1,001");

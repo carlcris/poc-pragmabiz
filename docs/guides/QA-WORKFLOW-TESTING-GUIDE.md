@@ -234,6 +234,22 @@ These are the records everything else in the app is built on. Before testing any
 - Try to save an item code with lowercase letters or punctuation other than a hyphen — should be rejected or auto-corrected.
 - Try to create two items with the same code — second one should be refused.
 - Add a second unit option to an item (e.g. "BOX" = 144 base units) and confirm the auto-generated label looks right, and that switching the default unit option actually changes which one shows as default elsewhere.
+- In Item Master, check **On Hand**, **Allocated**, **Putaway Qty**, **In Transit**, and
+  **Available** on desktop and phone layouts. Each base quantity must include that item's unit
+  code, including zero (for example, `1,000 STICK` and `0 STICK`). The unit should be smaller
+  than the figure, centered on it, and on the same line; only the figure is underlined. Confirm a
+  nominated preview equivalent stays beneath the base value without wrapping on desktop,
+  fractional In Transit quantities remain visible, and
+  clicking On Hand, Available, or a positive In Transit quantity still opens its breakdown.
+- Export the same filtered Item Master list as CSV, XLSX, and PDF. Confirm all five quantity
+  columns include each item's base-unit code, including zero, with no separate Unit/UOM column.
+  Confirm any nominated preview
+  equivalent stays beneath the base quantity. Check items with different base units and fractional
+  transit values. CSV and XLSX must retain exact base quantities; XLSX cells without a preview
+  equivalent must remain numeric and display their unit. In the PDF, confirm quantities are
+  right-aligned, the unit is smaller than the figure and on the same line, and short equivalents
+  such as `69 BOX (50)` do not wrap. Check wrapped PDF rows, repeated column headings, and page
+  numbers on a multi-page export.
 - Edit a non-default option and mark it as default while giving it the same unit and conversion as
   another option. Confirm the save is rejected and the previous default stays selected after reload.
 - In **Unit Options**, open **More** on an active non-base option and select **Show in Inventory**.
