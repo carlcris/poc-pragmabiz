@@ -920,6 +920,12 @@ multiple warehouse-specific delivery notes from one action.
   fully allocated request line is no longer offered. For a partially allocated request, confirm the
   Allocatable value is capped by both its remaining request quantity and current usable inventory,
   and that the Source BU banner shows the fulfilling business unit.
+- Create a delivery note from an approved request with an active item, and add an active item to a
+  dispatched note. Both operations must save successfully. If an item is deactivated after loading
+  the dialog, saving must show the existing inactive-item guidance and leave no partial lines or
+  reservations. Run `supabase/tests/delivery-note-active-item-selection.sql` against local Supabase
+  to verify both RPCs, company scope, deleted-parent rejection, and rollback after injected failures;
+  all fixtures roll back.
 - Confirm Start Receiving requires a destination warehouse from the requesting business unit and
   rejects a warehouse from any other business unit.
 - Confirm the mobile scan and submit controls remain unavailable until Start Receiving succeeds,

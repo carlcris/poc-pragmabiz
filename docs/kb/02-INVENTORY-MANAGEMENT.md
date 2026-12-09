@@ -1511,6 +1511,11 @@ creates warehouse-specific pick lists. Capacity is calculated independently for 
 another source to form one requested unit. Insufficient total capacity rolls the operation back
 without delivery notes or partial reservations.
 
+Creating a delivery note or adding items to a dispatched note validates the selected items' active
+state inside the transaction. Stock request lines inherit company scope from their non-deleted
+parent `stock_requests` row through `stock_request_id`; `stock_request_items` has no `company_id`.
+An inactive item is rejected before delivery-note lines or reservations are saved.
+
 The delivery-note detail API reads receiving scans and unexpected-item exceptions through the
 authenticated Data API. Those tables grant read access only; row-level security limits their rows
 to the note's requesting (receiving) business unit when the user belongs to that unit and company.
