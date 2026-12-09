@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { toast } from "sonner";
 import {
   Plus,
@@ -163,6 +164,7 @@ const CREATE_DELIVERY_NOTE_ERROR_CODES = ["DELIVERY_NOTE_SELECTED_BATCH_INSUFFIC
 export default function DeliveryNotesPage() {
   const router = useRouter();
   const t = useTranslations("deliveryNotesPage");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
@@ -670,9 +672,10 @@ export default function DeliveryNotesPage() {
     } catch (error) {
       const errorCode = getApiErrorCode(error, CREATE_DELIVERY_NOTE_ERROR_CODES);
       const message =
-        errorCode === "DELIVERY_NOTE_SELECTED_BATCH_INSUFFICIENT"
+        getTransactionEntryErrorMessage(error, tEntryErrors) ??
+        (errorCode === "DELIVERY_NOTE_SELECTED_BATCH_INSUFFICIENT"
           ? t("selectedBatchInsufficient")
-          : getMutationErrorMessage(error, t("createError"));
+          : getMutationErrorMessage(error, t("createError")));
       toast.error(message);
       setCreateValidationError(message);
     }

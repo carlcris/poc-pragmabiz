@@ -37,6 +37,7 @@ type ItemSelectProps = {
   enabled?: boolean;
   warehouseId?: string;
   includeStock?: boolean;
+  includeInactive?: boolean;
   showStock?: boolean;
   renderTrailing?: (item: ItemSelectOption) => ReactNode;
   placeholder?: string;
@@ -86,6 +87,7 @@ export function ItemSelect({
   enabled = true,
   warehouseId,
   includeStock = false,
+  includeInactive = false,
   showStock = false,
   renderTrailing,
   placeholder,
@@ -106,7 +108,7 @@ export function ItemSelect({
     search: debouncedSearch || undefined,
     warehouseId,
     includeStock: includeStock || showStock,
-    isActive: true,
+    isActive: includeInactive ? undefined : true,
     enabled,
   });
   const items = (itemsData?.data || []).map(toItemSelectOption);
@@ -125,7 +127,6 @@ export function ItemSelect({
     uomId: "",
     listPrice: 0,
   };
-  const activeItems = items.filter((item) => item.isActive !== false);
   const showAllOption = allowAll && !debouncedSearch;
 
   return (
@@ -144,8 +145,9 @@ export function ItemSelect({
       }}
       searchValue={search}
       onSearchValueChange={setSearch}
-      options={showAllOption ? [allItemsOption, ...activeItems] : activeItems}
+      options={showAllOption ? [allItemsOption, ...items] : items}
       selectedOption={allowAll && !value ? allItemsOption : selectedItem}
+      includeSelectedOptionInList={includeInactive}
       getOptionValue={(item) => item.id}
       getOptionLabel={(item) =>
         item.id === ALL_ITEMS_VALUE ? item.name : `${item.code} - ${item.name}`

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { ClipboardList, Printer } from "lucide-react";
@@ -88,7 +89,7 @@ const pushFrameJobOrderToProduction = async (id: string) => {
 
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error || "Failed to push job order to production");
+    throw new Error(body?.error || "Failed to push job order to production", { cause: body });
   }
 
   return response.json() as Promise<{
@@ -124,6 +125,8 @@ const getStatusBadge = (status: string) => {
 
 export default function FrameJobOrdersPage() {
   const t = useTranslations("frameJobOrdersPage");
+  const tDetail = useTranslations("frameJobOrderDetailsPage");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const tDocuments = useTranslations("framingDocuments");
   const { formatCurrency } = useCurrency();
   const router = useRouter();
@@ -153,12 +156,13 @@ export default function FrameJobOrdersPage() {
   const handlePushToProduction = async (order: FrameJobOrder) => {
     try {
       const result = await pushToProductionMutation.mutateAsync(order.id);
-      toast.success(`${result.manufacturingOrder.manufacturingOrderCode} sent to production`);
+      toast.success(
+        tDetail("productionSent", { code: result.manufacturingOrder.manufacturingOrderCode })
+      );
     } catch (mutationError) {
       toast.error(
-        mutationError instanceof Error
-          ? mutationError.message
-          : "Failed to push job order to production"
+        getTransactionEntryErrorMessage(mutationError, tEntryErrors) ??
+          (mutationError instanceof Error ? mutationError.message : tDetail("productionFailed"))
       );
     }
   };

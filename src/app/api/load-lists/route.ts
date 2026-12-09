@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
@@ -530,6 +531,8 @@ async function POSTHandler(request: NextRequest) {
       p_notes: body.notes ?? null,
       p_items: rpcItems,
     });
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(createError);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (createError) {
       console.error("Error creating load list:", createError);

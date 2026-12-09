@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import {
   AlertCircle,
   CheckCircle2,
@@ -121,6 +122,7 @@ export default function DeliveryNoteDetailPage() {
   const params = useParams();
   const locale = useLocale();
   const t = useTranslations("deliveryNoteDetailPage");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const id = params.id as string;
   const currentBusinessUnit = useBusinessUnitStore((state) => state.currentBusinessUnit);
 
@@ -611,7 +613,9 @@ export default function DeliveryNoteDetailPage() {
         deliveryNoteId: dn.id,
         kind: "exception",
         lineId: exceptionId,
-        message: getDeliveryNoteReceiveErrorMessage(error, t, "acceptUnexpectedItemFailed"),
+        message:
+          getTransactionEntryErrorMessage(error, tEntryErrors) ??
+          getDeliveryNoteReceiveErrorMessage(error, t, "acceptUnexpectedItemFailed"),
       });
     }
   };
@@ -771,7 +775,11 @@ export default function DeliveryNoteDetailPage() {
         PICK_LIST_ACTIVE_EXISTS: t("itemsAddActivePickList"),
         PICK_ALLOCATION_INSUFFICIENT_BATCH_QUANTITY: t("itemsAddInsufficientInventory"),
       };
-      toast.error((errorCode && messageByCode[errorCode]) || t("itemsAddFailed"));
+      toast.error(
+        getTransactionEntryErrorMessage(error, tEntryErrors) ??
+          (errorCode && messageByCode[errorCode]) ??
+          t("itemsAddFailed")
+      );
     }
   };
 

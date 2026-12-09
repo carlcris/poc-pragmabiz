@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { NextRequest, NextResponse } from "next/server";
 import { RESOURCES } from "@/constants/resources";
 import { requirePermission } from "@/lib/auth";
@@ -264,6 +265,8 @@ async function POSTHandler(request: NextRequest) {
         p_additional_outputs: toJson(data.additionalOutputs),
       }
     );
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(createError);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (createError || !templateId) {
       console.error("Failed to create transformation template", {

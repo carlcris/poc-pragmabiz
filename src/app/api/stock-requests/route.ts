@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
@@ -232,6 +233,8 @@ async function POSTHandler(request: NextRequest) {
         p_items: rpcItems,
       }
     );
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(saveError);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (saveError || !stockRequestId) {
       console.error("Error creating stock request draft:", saveError);

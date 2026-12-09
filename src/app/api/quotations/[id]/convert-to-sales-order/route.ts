@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { NextRequest, NextResponse } from "next/server";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { requirePermission } from "@/lib/auth";
@@ -152,6 +153,8 @@ async function POSTHandler(_request: NextRequest, { params }: { params: Promise<
         p_business_unit_id: currentBusinessUnitId,
       }
     );
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(error);
+    if (transactionEntryFailure) return transactionEntryFailure;
     const rows = Array.isArray(data) ? (data as ConversionResult[]) : [];
     const result = rows[0];
 

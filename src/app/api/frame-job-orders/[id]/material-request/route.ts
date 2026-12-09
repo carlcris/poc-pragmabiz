@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { z } from "zod";
 import { NextRequest, NextResponse } from "next/server";
 import { RESOURCES } from "@/constants/resources";
@@ -150,6 +151,8 @@ async function POSTHandler(request: NextRequest, { params }: { params: Promise<{
         : { p_frame_job_order_id: jobOrderId };
 
     const { data: materialRequestId, error } = await asRpcClient(supabase).rpc(rpcName, rpcArgs);
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(error);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (error || typeof materialRequestId !== "string") {
       logQuotationError("Production material request mutation failed", {

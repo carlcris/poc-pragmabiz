@@ -164,6 +164,29 @@ export type TranslationKeys = {
     showPassword: string;
     hidePassword: string;
   };
+  transactionEntryErrors: {
+    inactive: string;
+    unavailable: string;
+    unauthorized: string;
+    forbidden: string;
+    invalid: string;
+    notFound: string;
+    notDraft: string;
+    insufficientStock: string;
+    accountingUnavailable: string;
+  };
+  vanSalesItemPicker: {
+    loadFailed: string;
+    retry: string;
+    empty: string;
+    noMatches: string;
+    noAvailableItems: string;
+    noCountableItems: string;
+    search: string;
+    stockQuantity: string;
+    alreadyInCount: string;
+    countSaveFailed: string;
+  };
   forms: {
     required: string;
     invalid: string;
@@ -2443,6 +2466,8 @@ export type TranslationKeys = {
     confirming: string;
     creatingJobOrder: string;
     createInvoice: string;
+    invoiceCreated: string;
+    invoiceCreateFailed: string;
     draft: string;
     confirmed: string;
     inProgress: string;
@@ -2761,6 +2786,7 @@ export type TranslationKeys = {
   };
   frameJobOrderToasts: {
     created: string;
+    createFailed: string;
     createdMultiple: string;
     framing: string;
     chopJoin: string;
@@ -3346,7 +3372,7 @@ export type TranslationKeys = {
     available: string;
     normal: string;
     overstock: string;
-    discontinued: string;
+    inactive: string;
     unknown: string;
     purchasePrice: string;
     listPrice: string;
@@ -3355,18 +3381,25 @@ export type TranslationKeys = {
     loadErrorMessage: string;
     retry: string;
     empty: string;
-    deleteTitle: string;
-    deleteDescription: string;
-    deleteDescriptionWithName: string;
-    deleteSuccess: string;
-    deleteError: string;
+    filteredEmpty: string;
+    activateTitle: string;
+    activateDescription: string;
+    activateSuccess: string;
+    deactivateTitle: string;
+    deactivateDescription: string;
+    deactivateSuccess: string;
+    savingActivation: string;
+    activationInvalidRequest: string;
+    activationUnauthorized: string;
+    activationForbidden: string;
+    activationNotFound: string;
+    activationFailed: string;
     noDataToExport: string;
     exportSuccess: string;
     exporting: string;
     exportError: string;
     exportTooLarge: string;
     editAriaLabel: string;
-    deleteAriaLabel: string;
     moreActions: string;
     filters: string;
     warehouse: string;
@@ -4604,6 +4637,30 @@ export const translations: Record<Locale, TranslationKeys> = {
       loadMore: "Load more",
       showPassword: "Show password",
       hidePassword: "Hide password",
+    },
+    transactionEntryErrors: {
+      inactive: "Replace or reactivate inactive items, then try again.",
+      unavailable: "Replace unavailable items, then try again.",
+      unauthorized: "Sign in again, then try again.",
+      forbidden: "Ask an administrator for permission to save this transaction.",
+      invalid: "Check the transaction details and try again.",
+      notFound: "This transaction is no longer available. Refresh the list before trying again.",
+      notDraft: "This transaction is no longer a draft. Refresh it to see its current status.",
+      insufficientStock: "There is not enough stock. Check item quantities and try again.",
+      accountingUnavailable:
+        "Ask an administrator to check the accounting settings, then try again.",
+    },
+    vanSalesItemPicker: {
+      loadFailed: "Could not load items for this van.",
+      retry: "Retry",
+      empty: "No Items Found",
+      noMatches: "No available items match your search.",
+      noAvailableItems: "This van has no items available for sale.",
+      noCountableItems: "This van has no active items to count.",
+      search: "Search items…",
+      stockQuantity: "Stock: {quantity} {unit}",
+      alreadyInCount: "In count",
+      countSaveFailed: "Could not save the count. Try again.",
     },
     forms: {
       required: "This field is required",
@@ -7045,6 +7102,8 @@ export const translations: Record<Locale, TranslationKeys> = {
       confirming: "Confirming...",
       creatingJobOrder: "Creating...",
       createInvoice: "Create Invoice",
+      invoiceCreated: "Sales order converted to invoice successfully",
+      invoiceCreateFailed: "Failed to convert the sales order to an invoice. Try again.",
       draft: "Draft",
       confirmed: "Confirmed",
       inProgress: "In Progress",
@@ -7442,6 +7501,7 @@ export const translations: Record<Locale, TranslationKeys> = {
     },
     frameJobOrderToasts: {
       created: "Job order created successfully",
+      createFailed: "Failed to create the job order. Try again.",
       createdMultiple: "{count} job orders created: {codes}",
       framing: "Framing",
       chopJoin: "Chop & join",
@@ -8035,7 +8095,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       available: "Available",
       normal: "Normal",
       overstock: "Overstock",
-      discontinued: "Discontinued",
+      inactive: "Inactive",
       unknown: "Unknown",
       purchasePrice: "Purchase Price",
       listPrice: "List Price",
@@ -8044,19 +8104,28 @@ export const translations: Record<Locale, TranslationKeys> = {
       loadErrorMessage: "Unable to load inventory data. Please try again.",
       retry: "Retry",
       empty: "No items found. Create your first item to get started.",
-      deleteTitle: "Delete Item",
-      deleteDescription: "Are you sure you want to delete this item?",
-      deleteDescriptionWithName:
-        'Are you sure you want to delete "{name}"? This action cannot be undone.',
-      deleteSuccess: "Item deleted successfully",
-      deleteError: "Failed to delete item",
+      filteredEmpty: "No items match the current filters.",
+      activateTitle: "Activate Item",
+      activateDescription: 'Activate "{name}"? Its stock and transaction history are kept.',
+      activateSuccess: "Item activated successfully",
+      deactivateTitle: "Deactivate Item",
+      deactivateDescription:
+        'Deactivate "{name}"? Its stock and transaction history are kept, and you can activate it again from Inventory Master.',
+      deactivateSuccess: "Item deactivated successfully",
+      savingActivation: "Updating status…",
+      activationInvalidRequest:
+        "Could not apply this status change. Reload the page and try again.",
+      activationUnauthorized: "Sign in again before changing the item status.",
+      activationForbidden: "Ask an administrator for permission to edit inventory items.",
+      activationNotFound:
+        "This item is no longer available. Reload the item list before trying again.",
+      activationFailed: "Could not update the item status. Try again.",
       noDataToExport: "No data to export",
       exportSuccess: "Inventory exported successfully",
       exporting: "Exporting...",
       exportError: "Failed to export inventory",
       exportTooLarge: "Export is too large. Narrow the filters and try again.",
       editAriaLabel: "Edit",
-      deleteAriaLabel: "Delete",
       moreActions: "More",
       filters: "Filters",
       warehouse: "Warehouse",
@@ -9254,6 +9323,7 @@ export const translations: Record<Locale, TranslationKeys> = {
         "You do not have permission to complete this receiving action. Ask an administrator to check your receiving access, then refresh and try again.",
       acceptUnexpectedItemSuccess: "Unexpected item accepted and posted to inventory.",
       acceptUnexpectedItemFailed: "Could not accept the unexpected item. Refresh and try again.",
+      recordScanFailed: "Could not record the receiving scan. Try again.",
       acceptOverageSuccess: "Overage accepted and posted to inventory.",
       acceptOverageFailed: "Could not accept the overage. Refresh and try again.",
       voidInformation: "Void Information",
@@ -12202,6 +12272,29 @@ export const translations: Record<Locale, TranslationKeys> = {
       showPassword: "显示密码",
       hidePassword: "隐藏密码",
     },
+    transactionEntryErrors: {
+      inactive: "请替换或重新启用已停用的商品，然后重试。",
+      unavailable: "请替换不可用的商品，然后重试。",
+      unauthorized: "请重新登录后重试。",
+      forbidden: "请联系管理员获取保存此交易的权限。",
+      invalid: "请检查交易明细后重试。",
+      notFound: "此交易已不可用。请刷新列表后重试。",
+      notDraft: "此交易已不再是草稿。请刷新以查看当前状态。",
+      insufficientStock: "库存不足。请检查商品数量后重试。",
+      accountingUnavailable: "请联系管理员检查会计设置，然后重试。",
+    },
+    vanSalesItemPicker: {
+      loadFailed: "无法加载此车的商品。",
+      retry: "重试",
+      empty: "未找到商品",
+      noMatches: "没有符合搜索条件的可用商品。",
+      noAvailableItems: "此车没有可售商品。",
+      noCountableItems: "此车没有可盘点的启用商品。",
+      search: "搜索商品…",
+      stockQuantity: "库存：{quantity} {unit}",
+      alreadyInCount: "已加入盘点",
+      countSaveFailed: "无法保存盘点。请重试。",
+    },
     forms: {
       required: "此字段为必填项",
       invalid: "无效值",
@@ -14534,6 +14627,8 @@ export const translations: Record<Locale, TranslationKeys> = {
       confirming: "确认中...",
       creatingJobOrder: "创建中...",
       createInvoice: "创建发票",
+      invoiceCreated: "销售订单已成功转换为发票",
+      invoiceCreateFailed: "无法将销售订单转换为发票。请重试。",
       draft: "草稿",
       confirmed: "已确认",
       inProgress: "进行中",
@@ -14916,6 +15011,7 @@ export const translations: Record<Locale, TranslationKeys> = {
     },
     frameJobOrderToasts: {
       created: "工单创建成功",
+      createFailed: "无法创建工单。请重试。",
       createdMultiple: "已创建 {count} 张工单：{codes}",
       framing: "装裱",
       chopJoin: "裁切拼接",
@@ -15504,7 +15600,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       available: "可用数量",
       normal: "正常",
       overstock: "超储",
-      discontinued: "已停用",
+      inactive: "已停用",
       unknown: "未知",
       purchasePrice: "采购价",
       listPrice: "标价",
@@ -15513,18 +15609,26 @@ export const translations: Record<Locale, TranslationKeys> = {
       loadErrorMessage: "无法加载库存数据。请重试。",
       retry: "重试",
       empty: "未找到商品。创建第一个商品以开始使用。",
-      deleteTitle: "删除商品",
-      deleteDescription: "确定要删除此商品吗？",
-      deleteDescriptionWithName: "确定要删除“{name}”吗？此操作无法撤销。",
-      deleteSuccess: "商品删除成功",
-      deleteError: "删除商品失败",
+      filteredEmpty: "没有符合当前筛选条件的商品。",
+      activateTitle: "启用商品",
+      activateDescription: "确定要启用“{name}”吗？其库存和交易记录将保留。",
+      activateSuccess: "商品启用成功",
+      deactivateTitle: "停用商品",
+      deactivateDescription:
+        "确定要停用“{name}”吗？其库存和交易记录将保留，您可以在库存主数据中重新启用该商品。",
+      deactivateSuccess: "商品停用成功",
+      savingActivation: "正在更新状态…",
+      activationInvalidRequest: "无法应用此状态更改。请刷新页面后重试。",
+      activationUnauthorized: "请重新登录后再更改商品状态。",
+      activationForbidden: "请联系管理员获取库存商品的编辑权限。",
+      activationNotFound: "此商品已不可用。请刷新商品列表后重试。",
+      activationFailed: "无法更新商品状态。请重试。",
       noDataToExport: "没有可导出的数据",
       exportSuccess: "库存导出成功",
       exporting: "正在导出...",
       exportError: "导出库存失败",
       exportTooLarge: "导出数据过大。请缩小筛选条件后重试。",
       editAriaLabel: "编辑",
-      deleteAriaLabel: "删除",
       moreActions: "更多",
       filters: "筛选",
       warehouse: "仓库",
@@ -16640,6 +16744,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       receiveForbidden: "您没有权限完成此收货操作。请联系管理员检查收货权限，刷新后再试。",
       acceptUnexpectedItemSuccess: "已接受未预期商品并计入库存。",
       acceptUnexpectedItemFailed: "无法接受未预期商品。请刷新后重试。",
+      recordScanFailed: "无法记录收货扫描。请重试。",
       acceptOverageSuccess: "已接受超收数量并计入库存。",
       acceptOverageFailed: "无法接受超收数量。请刷新后重试。",
       voidInformation: "作废信息",

@@ -1,5 +1,6 @@
 "use client";
 
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { frameSizeSelectionPayload } from "@/lib/sales-orders/frame-size-selection-payload";
@@ -118,6 +119,7 @@ export function SalesOrderForm({
 }: SalesOrderFormProps) {
   const t = useTranslations("salesOrderForm");
   const tCommon = useTranslations("common");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const isEditMode = !!salesOrder;
   const { formatCurrency } = useCurrency();
   const createMutation = useCreateSalesOrder();
@@ -426,6 +428,11 @@ export function SalesOrderForm({
       toast.success(t(isEditMode ? "updatedSuccess" : "createdSuccess"));
       onSuccess?.(result);
     } catch (error) {
+      const itemError = getTransactionEntryErrorMessage(error, tEntryErrors);
+      if (itemError) {
+        toast.error(itemError);
+        return;
+      }
       if (!(error instanceof SalesOrderMutationError)) {
         toast.error(t("saveFailed"));
         return;

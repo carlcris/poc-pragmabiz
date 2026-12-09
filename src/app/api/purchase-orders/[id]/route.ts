@@ -1,9 +1,19 @@
+import {
+  readTransactionEntryPayload,
+  requireTransactionEntryContext,
+  PURCHASE_ORDER_ENTRY_KEYS,
+  PURCHASE_ORDER_LINE_KEYS,
+} from "@/lib/server/transaction-entry-request";
+import {
+  transactionEntryErrorResponse,
+  unexpectedTransactionEntryErrorResponse,
+} from "@/lib/server/transaction-entry-errors";
+import { recordTransactionEntryActivity } from "@/lib/server/transaction-entry-activity";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { RESOURCES } from "@/constants/resources";
-import type { UpdatePurchaseOrderRequest } from "@/types/purchase-order";
 import type { Tables } from "@/types/supabase";
 
 type PurchaseOrderRow = Tables<"purchase_orders">;
@@ -54,13 +64,11 @@ type PurchaseOrderQueryRow = Pick<
   items?: PurchaseOrderItemQueryRow[] | null;
 };
 
-type PurchaseOrderUpdateBody = UpdatePurchaseOrderRequest;
-type PurchaseOrderItemInput = NonNullable<PurchaseOrderUpdateBody["items"]>[number];
-
 // GET /api/purchase-orders/[id]
 async function GETHandler(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requirePermission(RESOURCES.PURCHASE_ORDERS, "view");
+    const unauthorized = await requirePermission(RESOURCES.PURCHASE_ORDERS, "view");
+    if (unauthorized) return unauthorized;
     const { id } = await params;
     const { supabase } = await createServerClientWithBU();
 
@@ -218,157 +226,33 @@ async function GETHandler(request: NextRequest, { params }: { params: Promise<{ 
 // PUT /api/purchase-orders/[id]
 async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requirePermission(RESOURCES.PURCHASE_ORDERS, "edit");
+    const context = await requireTransactionEntryContext(RESOURCES.PURCHASE_ORDERS, "edit");
+    if ("status" in context) return context;
     const { id } = await params;
-    const { supabase } = await createServerClientWithBU();
-    const body = (await request.json()) as PurchaseOrderUpdateBody;
-
-    // Check authentication
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    // Get user's company
-    const { data: userData } = await supabase
-      .from("users")
-      .select("company_id")
-      .eq("id", user.id)
-      .single();
-
-    if (!userData?.company_id) {
-      return NextResponse.json({ error: "User company not found" }, { status: 400 });
-    }
-
-    // Check if purchase order exists and is in draft status
-    const { data: existingOrder, error: fetchError } = await supabase
-      .from("purchase_orders")
-      .select("id, status")
-      .eq("id", id)
-      .eq("company_id", userData.company_id)
-      .is("deleted_at", null)
-      .single();
-
-    if (fetchError || !existingOrder) {
-      return NextResponse.json({ error: "Purchase order not found" }, { status: 404 });
-    }
-
-    // Only draft purchase orders can be edited
-    if (existingOrder.status !== "draft") {
-      return NextResponse.json(
-        { error: "Only draft purchase orders can be edited" },
-        { status: 400 }
-      );
-    }
-
-    // Validate line items exist
-    if (!body.items || body.items.length === 0) {
-      return NextResponse.json(
-        { error: "Purchase order must have at least one item" },
-        { status: 400 }
-      );
-    }
-
-    // Calculate totals
-    let subtotal = 0;
-    const items = body.items.map((item: PurchaseOrderItemInput) => {
-      const itemSubtotal = Number(item.quantity) * item.rate;
-      const discountAmount = (itemSubtotal * (item.discountPercent || 0)) / 100;
-      const taxableAmount = itemSubtotal - discountAmount;
-      const taxAmount = (taxableAmount * (item.taxPercent || 0)) / 100;
-      const lineTotal = taxableAmount + taxAmount;
-
-      subtotal += itemSubtotal;
-
-      return {
-        ...item,
-        lineTotal,
-      };
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+      return transactionEntryErrorResponse("TRANSACTION_ENTRY_INVALID");
+    const payload = await readTransactionEntryPayload(request, {
+      keys: PURCHASE_ORDER_ENTRY_KEYS,
+      lineKey: "items",
+      lineKeys: PURCHASE_ORDER_LINE_KEYS,
+      requireLines: false,
+      forbiddenKeys: ["orderCode"],
     });
-
-    const discountAmount = body.discountAmount || 0;
-    const taxAmount = body.taxAmount || 0;
-    const totalAmount = subtotal - discountAmount + taxAmount;
-
-    // Update purchase order
-    const { data: purchaseOrder, error: updateError } = await supabase
-      .from("purchase_orders")
-      .update({
-        supplier_id: body.supplierId,
-        order_date: body.orderDate,
-        expected_delivery_date: body.expectedDeliveryDate,
-        delivery_address_line1: body.deliveryAddress,
-        delivery_address_line2: body.deliveryAddressLine2,
-        delivery_city: body.deliveryCity,
-        delivery_state: body.deliveryState,
-        delivery_country: body.deliveryCountry,
-        delivery_postal_code: body.deliveryPostalCode,
-        subtotal,
-        discount_amount: discountAmount,
-        tax_amount: taxAmount,
-        total_amount: totalAmount,
-        notes: body.notes,
-        updated_by: user.id,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", id)
-      .eq("company_id", userData.company_id)
-      .select()
-      .single();
-
-    if (updateError) {
-      return NextResponse.json(
-        { error: updateError.message || "Failed to update purchase order" },
-        { status: 500 }
-      );
-    }
-
-    // Delete existing line items
-    const { error: deleteItemsError } = await supabase
-      .from("purchase_order_items")
-      .delete()
-      .eq("purchase_order_id", id);
-
-    if (deleteItemsError) {
-      return NextResponse.json({ error: "Failed to update purchase order items" }, { status: 500 });
-    }
-
-    // Create new line items
-    const lineItemsData = items.map((item) => ({
-      company_id: userData.company_id,
-      purchase_order_id: purchaseOrder.id,
-      item_id: item.itemId,
-      quantity: item.quantity,
-      uom_id: item.uomId,
-      rate: item.rate,
-      discount_percent: item.discountPercent || 0,
-      tax_percent: item.taxPercent || 0,
-      line_total: item.lineTotal,
-      quantity_received: 0,
-      created_by: user.id,
-      updated_by: user.id,
-    }));
-
-    const { error: itemsError } = await supabase.from("purchase_order_items").insert(lineItemsData);
-
-    if (itemsError) {
-      return NextResponse.json(
-        { error: itemsError.message || "Failed to update purchase order items" },
-        { status: 500 }
-      );
-    }
-
-    return NextResponse.json({
-      id: purchaseOrder.id,
-      orderCode: purchaseOrder.order_code,
-      totalAmount: parseFloat(purchaseOrder.total_amount),
+    if (payload instanceof NextResponse) return payload;
+    const { supabase, companyId, currentBusinessUnitId, userId } = context;
+    const { data, error } = await supabase.rpc("save_purchase_order_transaction", {
+      p_company_id: companyId,
+      p_business_unit_id: currentBusinessUnitId,
+      p_user_id: userId,
+      p_purchase_order_id: id,
+      p_payload: payload,
     });
-  } catch {
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    if (error || !data)
+      return unexpectedTransactionEntryErrorResponse("Failed to save purchase_orders", error);
+    recordTransactionEntryActivity(data);
+    return NextResponse.json(data);
+  } catch (error) {
+    return unexpectedTransactionEntryErrorResponse("Failed to save purchase_orders", error);
   }
 }
 
@@ -457,6 +341,7 @@ export const PUT = withActivityLogging(PUTHandler, {
   action: "update",
   resourceType: "purchase_orders",
   route: "/api/purchase-orders/[id]",
+  captureRequestBody: false,
 });
 export const DELETE = withActivityLogging(DELETEHandler, {
   action: "delete",

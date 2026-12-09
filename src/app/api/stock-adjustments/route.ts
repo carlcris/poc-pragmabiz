@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import {
   mapStockAdjustmentItem,
   STOCK_ADJUSTMENT_ITEM_COLUMNS,
@@ -562,6 +563,8 @@ async function POSTHandler(request: NextRequest) {
         p_warehouse_id: body.warehouseId,
       }
     );
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(saveError);
+    if (transactionEntryFailure) return transactionEntryFailure;
     const savedAdjustment = (savedAdjustments as StockAdjustmentSaveResult[] | null)?.[0];
 
     if (saveError || !savedAdjustment) {

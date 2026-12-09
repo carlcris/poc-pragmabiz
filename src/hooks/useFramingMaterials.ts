@@ -36,8 +36,8 @@ export type FramingMaterialsCatalogue = {
 
 /** Resolve the glass and backing type items so their ids can be persisted. */
 export function useFramingMaterials(): FramingMaterialsCatalogue {
-  const glazing = useItems({ search: "GLZ-", limit: 20 });
-  const backing = useItems({ search: "BCK-", limit: 20 });
+  const glazing = useItems({ search: "GLZ-", limit: 20, isActive: true });
+  const backing = useItems({ search: "BCK-", limit: 20, isActive: true });
 
   return useMemo(() => {
     const byCode = new Map<string, string>();

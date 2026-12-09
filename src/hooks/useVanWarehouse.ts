@@ -2,6 +2,8 @@ import { useAuthStore } from "@/stores/authStore";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api";
 import { toast } from "sonner";
+import { VAN_ITEMS_QUERY_KEY } from "@/hooks/queryKeys";
+import type { VanAdjustmentItemsResponse, VanItemsResponse } from "@/types/van-item-options";
 
 interface VanWarehouse {
   id: string;
@@ -51,40 +53,44 @@ export function useAssignVanWarehouse() {
   });
 }
 
-interface VanItem {
-  id: string;
-  code: string;
-  name: string;
-  description: string;
-  sellPrice: number;
-  availableStock: number;
-  uomId: string;
-  uomName: string;
-  categoryName: string;
-}
+type VanItemResponses = {
+  sale: VanItemsResponse;
+  adjustment: VanAdjustmentItemsResponse;
+};
 
-interface VanInventoryData {
-  data: VanItem[];
-}
-
-export function useVanItems(warehouseId?: string | null, search?: string) {
+function useVanItemCatalog<Purpose extends keyof VanItemResponses>(
+  warehouseId: string | null | undefined,
+  search: string,
+  page: number,
+  purpose: Purpose
+) {
   return useQuery({
-    queryKey: ["vanItems", warehouseId, search],
-    queryFn: async () => {
-      if (!warehouseId) {
-        return { data: [] };
-      }
-
-      const params = new URLSearchParams();
-      if (search) params.append("search", search);
-
-      const response = await apiClient.get<VanInventoryData>(
-        `/api/warehouses/${warehouseId}/inventory?${params.toString()}`
-      );
-      return response.data;
-    },
+    queryKey: [VAN_ITEMS_QUERY_KEY, warehouseId, purpose, search, page],
+    queryFn: ({ signal }) =>
+      apiClient.get<VanItemResponses[Purpose]>("/api/van-sales/items", {
+        params: {
+          warehouseId: warehouseId ?? undefined,
+          search: search || undefined,
+          page,
+          limit: 5,
+          purpose,
+        },
+        signal,
+      }),
     enabled: !!warehouseId,
   });
+}
+
+export function useVanItems(warehouseId: string | null | undefined, search: string, page: number) {
+  return useVanItemCatalog(warehouseId, search, page, "sale");
+}
+
+export function useVanAdjustmentItems(
+  warehouseId: string | null | undefined,
+  search: string,
+  page: number
+) {
+  return useVanItemCatalog(warehouseId, search, page, "adjustment");
 }
 
 interface VanSalesStats {

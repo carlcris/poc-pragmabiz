@@ -386,6 +386,46 @@ function SignatureCaptureScreen() {
 
 ## API Reference
 
+### Mobile browser van sales
+
+The browser-based flow at `/mobile/van-sales/sell` uses the signed-in user's assigned van
+warehouse. It is separate from the Expo warehouse application.
+
+`GET /api/van-sales/items` accepts `warehouseId`, `search`, `page`, `limit` (default `5`,
+maximum `50`), and `purpose` (`sale` by default, or `adjustment`). It returns
+`{ data: [...], pagination: { page, limit, total, totalPages } }`. Company, business unit,
+assigned warehouse, active/non-deleted item, and search filters apply on the server before
+counting and paging. Sale choices require positive available stock and Van Sales create
+permission; adjustment choices allow zero stock and require Stock Adjustments create permission.
+Only adjustment choices include current stock and unit cost. An assigned warehouse is eligible
+regardless of its warehouse type. Existing warehouse inventory/history readers remain inclusive
+of inactive items.
+
+`POST /api/van-sales/process-payment` accepts `customerId`, `warehouseId`, `lineItems`,
+`payments`, and optional `notes`. Each line contains `itemId`, `description`, `quantity`,
+`uomId`, `unitPrice`, and optional percentage `discount`; each payment contains
+`paymentMethod`, `amount`, and optional `reference`.
+
+`process_van_sale_transaction` validates and locks active selections before creating the
+confirmed sales order, paid invoice, payments, stock movement, commissions, and required
+accounting records in one transaction. A failure leaves none of those writes committed.
+It preserves the flow's 12% exclusive tax calculation and existing tolerance of at most one
+cent between rounded payment and invoice totals. The success response remains
+`{ success: true, data: { orderNumber, invoiceNumber, paymentCodes, payments, totalAmount,
+orderId, invoiceId, paymentIds } }`.
+
+Inactive/unavailable selections return safe `409` codes `TRANSACTION_ITEM_INACTIVE` or
+`TRANSACTION_ITEM_UNAVAILABLE`. The screen keeps its cart and payment input available for
+correction, with translated guidance to replace or reactivate the item. Saved sales and stock
+history remain readable after deactivation.
+
+**End-of-Day count limitation**: its item picker uses the active-only, paged adjustment purpose.
+The older count submission still sends warehouse-level totals without batch identities. The
+current adjustment API requires an existing batch identity or a new batch code and received date,
+so this legacy save cannot be verified as a working batch count. Item eligibility does not invent
+batch defaults or restore that obsolete payload contract. Use the current batch-aware Stock
+Adjustments workflow for supported adjustment entry.
+
 ### Mobile Endpoints
 
 #### GET /api/mobile/delivery-notes/pending

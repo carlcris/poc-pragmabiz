@@ -1,5 +1,6 @@
 "use client";
 
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { getStockAdjustmentSaveErrorMessage } from "@/lib/stock-adjustments/save-error-message";
 import { getNewBatchDateFields } from "@/lib/stock-adjustments/new-batch-date-fields";
 import { useState, useEffect } from "react";
@@ -94,6 +95,7 @@ export default function StockAdjustmentsPage() {
   const tForm = useTranslations("stockAdjustmentForm");
   const tValidation = useTranslations("stockAdjustmentLineItemValidation");
   const tCommon = useTranslations("common");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const locale = useLocale();
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
@@ -267,7 +269,10 @@ export default function StockAdjustmentsPage() {
         });
       }
     } catch (error) {
-      toast.error(getStockAdjustmentSaveErrorMessage(error, tValidation));
+      toast.error(
+        getTransactionEntryErrorMessage(error, tEntryErrors) ??
+          getStockAdjustmentSaveErrorMessage(error, tValidation)
+      );
       throw error;
     }
   };

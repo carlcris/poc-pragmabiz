@@ -1,4 +1,10 @@
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+  keepPreviousData,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { purchaseOrdersApi } from "@/lib/api/purchase-orders";
 import type {
   PurchaseOrderFilters,
@@ -7,6 +13,22 @@ import type {
 } from "@/types/purchase-order";
 
 const PURCHASE_ORDERS_QUERY_KEY = "purchaseOrders";
+
+const invalidateSavedDraftPurchaseOrder = (queryClient: QueryClient, orderId: string) =>
+  queryClient.invalidateQueries({
+    queryKey: [PURCHASE_ORDERS_QUERY_KEY],
+    predicate: ({ queryKey: [, scope] }) => {
+      if (typeof scope === "string") return scope === orderId;
+      return (
+        !scope ||
+        (typeof scope === "object" &&
+          (!("status" in scope) ||
+            !scope.status ||
+            scope.status === "draft" ||
+            scope.status === "all"))
+      );
+    },
+  });
 
 export function usePurchaseOrders(filters?: PurchaseOrderFilters) {
   return useQuery({
@@ -29,9 +51,7 @@ export function useCreatePurchaseOrder() {
 
   return useMutation({
     mutationFn: (data: CreatePurchaseOrderRequest) => purchaseOrdersApi.createPurchaseOrder(data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [PURCHASE_ORDERS_QUERY_KEY] });
-    },
+    onSuccess: ({ id }) => invalidateSavedDraftPurchaseOrder(queryClient, id),
   });
 }
 
@@ -41,9 +61,7 @@ export function useUpdatePurchaseOrder() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: UpdatePurchaseOrderRequest }) =>
       purchaseOrdersApi.updatePurchaseOrder(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [PURCHASE_ORDERS_QUERY_KEY] });
-    },
+    onSuccess: ({ id }) => invalidateSavedDraftPurchaseOrder(queryClient, id),
   });
 }
 

@@ -1,6 +1,6 @@
 # Point of Sale & Mobile App Module
 
-This backup describes an earlier mobile design. See the [Mobile App knowledge base](09-MOBILE-APP.md) for current receiving and picking workflows.
+This historical backup describes an earlier POS and mobile design. Its service examples are superseded by the atomic checkout described in the [current POS knowledge base](08-POINT-OF-SALE.md). See the [Mobile App knowledge base](09-MOBILE-APP.md) for current receiving and picking workflows.
 
 ## Overview
 

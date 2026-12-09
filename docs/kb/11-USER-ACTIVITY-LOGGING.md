@@ -126,7 +126,7 @@ snapshot:
 Example:
 
 ```text
-Maria Santos deleted item ITM-0042 (Safety Gloves).
+Maria Santos updated item ITM-0042 (Safety Gloves).
 ```
 
 The identifiers, action, resource type, and outcome remain authoritative for filtering and

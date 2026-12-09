@@ -180,7 +180,7 @@ Financial management and GL integration:
 
 **Key APIs**: `/api/accounting/*`, `/api/journal-entries/*`
 
-**Key Services**: `arPosting.ts`, `apPosting.ts`, `cogsPosting.ts`, `posPosting.ts`, `journalValidation.ts`
+**Key Services**: `arPosting.ts`, `apPosting.ts`, `cogsPosting.ts`, `journalValidation.ts`; POS checkout posts through `checkout_pos_transaction`
 
 ---
 
@@ -269,7 +269,7 @@ Retail transaction system for cash sales:
 
 **Key APIs**: `/api/pos/*`
 
-**Key Services**: `posPosting.ts`, `posStockService.ts`
+**Database operations**: `checkout_pos_transaction`, `create_stock_entry_transaction`, `void_pos_transaction`
 
 ---
 

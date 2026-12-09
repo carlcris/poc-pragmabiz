@@ -87,9 +87,9 @@ export interface CreatePurchaseOrderRequest {
   taxAmount: number;
 }
 
-export interface UpdatePurchaseOrderRequest extends Partial<CreatePurchaseOrderRequest> {
-  status?: PurchaseOrderStatus;
-}
+export type UpdatePurchaseOrderRequest = Partial<CreatePurchaseOrderRequest> & { status?: "draft" };
+
+export type SavePurchaseOrderResponse = { id: string; orderCode: string; totalAmount: number };
 
 export interface PurchaseOrderFilters {
   search?: string;

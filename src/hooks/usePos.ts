@@ -1,5 +1,7 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { posApi } from "@/lib/api/pos";
+import { invalidatePosCheckout } from "@/hooks/pos-checkout-cache";
+import { useBusinessUnitStore } from "@/stores/businessUnitStore";
 import type { POSTransactionCreate } from "@/types/pos";
 import type { ApiQueryParams } from "@/types/api";
 import { toast } from "sonner";
@@ -28,18 +30,14 @@ export function usePOSTransaction(id: string) {
   });
 }
 
-export function useCreatePOSTransaction(messages?: PosMutationMessages) {
+export function useCreatePOSTransaction() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: (data: POSTransactionCreate) => posApi.createTransaction(data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["pos-transactions"] });
-      toast.success(messages?.success || "Transaction completed successfully");
-    },
-    onError: (error: Error) => {
-      toast.error(messages?.error || `Failed to complete transaction: ${error.message}`);
-    },
+    onMutate: () => useBusinessUnitStore.getState().currentBusinessUnit?.id,
+    onSuccess: (result, request, businessUnitId) =>
+      invalidatePosCheckout(queryClient, result, request, businessUnitId),
   });
 }
 

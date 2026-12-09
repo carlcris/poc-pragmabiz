@@ -1,5 +1,6 @@
 "use client";
 
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -69,6 +70,7 @@ export const CustomerSpecialPriceFormDialog = ({
 }: CustomerSpecialPriceFormDialogProps) => {
   const t = useTranslations("customerSpecialPrices");
   const tCommon = useTranslations("common");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const locale = useLocale();
   const [formState, setFormState] = useState<FormState>(() => getInitialState(price));
   const [errors, setErrors] = useState<FormErrors>({});
@@ -78,6 +80,7 @@ export const CustomerSpecialPriceFormDialog = ({
 
   const { data: itemsData, isLoading: isItemsLoading } = useItems({
     search: debouncedItemSearch || undefined,
+    isActive: true,
     limit: 5,
     enabled: open && !isEditing,
   });
@@ -152,8 +155,8 @@ export const CustomerSpecialPriceFormDialog = ({
         toast.success(t("createSuccess"));
       }
       onOpenChange(false);
-    } catch {
-      toast.error(t("saveError"));
+    } catch (error) {
+      toast.error(getTransactionEntryErrorMessage(error, tEntryErrors) ?? t("saveError"));
     }
   };
 
@@ -203,8 +206,9 @@ export const CustomerSpecialPriceFormDialog = ({
                   }}
                   searchValue={itemSearch}
                   onSearchValueChange={setItemSearch}
-                  options={items.filter((item) => item.isActive)}
+                  options={items}
                   selectedOption={selectedItem}
+                  includeSelectedOptionInList={false}
                   getOptionValue={(item) => item.id}
                   getOptionLabel={(item) => `${item.code} - ${item.name}`}
                   getOptionSearchValue={(item) => `${item.code} ${item.name}`}

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import dynamic from "next/dynamic";
 import {
   Plus,
@@ -89,6 +90,7 @@ const QuotationViewDialog = dynamic(
 
 export default function QuotationsPage() {
   const t = useTranslations("quotationsPage");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const tCommon = useTranslations("common");
   const locale = useLocale();
   const [searchInput, setSearchInput] = useState("");
@@ -284,6 +286,11 @@ export default function QuotationsPage() {
       setQuotationToConvert(null);
       router.push("/sales/orders");
     } catch (error) {
+      const entryError = getTransactionEntryErrorMessage(error, tEntryErrors);
+      if (entryError) {
+        toast.error(entryError);
+        return;
+      }
       const errorCode = getApiErrorCode(error, conversionErrorCodes);
       const message = (() => {
         switch (errorCode) {

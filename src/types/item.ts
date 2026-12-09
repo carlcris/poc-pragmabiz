@@ -145,6 +145,24 @@ export type UpdateItemRequest = {
   isActive?: boolean;
 };
 
+export type UpdateItemActivationRequest = {
+  isActive: boolean;
+};
+
+export type ItemActivationResponse = {
+  data: {
+    id: string;
+    isActive: boolean;
+  };
+};
+
+export type ItemActivationErrorCode =
+  | "ITEM_ACTIVATION_INVALID_REQUEST"
+  | "ITEM_ACTIVATION_UNAUTHORIZED"
+  | "ITEM_ACTIVATION_FORBIDDEN"
+  | "ITEM_ACTIVATION_NOT_FOUND"
+  | "ITEM_ACTIVATION_FAILED";
+
 export type UpsertItemCustomFieldRequest = {
   key: string;
   value: string;

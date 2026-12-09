@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { NextRequest, NextResponse } from "next/server";
@@ -87,6 +88,8 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
         p_payment_terms: body.paymentTerms ?? null,
       }
     );
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(rpcError);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (rpcError || typeof quotationId !== "string") {
       logQuotationError("Error updating quotation:", rpcError);

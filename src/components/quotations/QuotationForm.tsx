@@ -1,5 +1,6 @@
 "use client";
 
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useForm } from "react-hook-form";
@@ -111,6 +112,7 @@ type QuotationFormProps = {
 export function QuotationForm({ quotation, onCancel, onSuccess, submitLabel }: QuotationFormProps) {
   const t = useTranslations("quotationForm");
   const tCommon = useTranslations("common");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const isEditMode = !!quotation;
   const { formatCurrency } = useCurrency();
   const createMutation = useCreateQuotation();
@@ -373,11 +375,12 @@ export function QuotationForm({ quotation, onCancel, onSuccess, submitLabel }: Q
     } catch (error) {
       const errorCode = getApiErrorCode(error, ["QUOTATION_NOT_EDITABLE"] as const);
       toast.error(
-        errorCode === "QUOTATION_NOT_EDITABLE"
-          ? t("notEditable")
-          : error instanceof Error
-            ? error.message
-            : t("saveError")
+        getTransactionEntryErrorMessage(error, tEntryErrors) ??
+          (errorCode === "QUOTATION_NOT_EDITABLE"
+            ? t("notEditable")
+            : error instanceof Error
+              ? error.message
+              : t("saveError"))
       );
     }
   };

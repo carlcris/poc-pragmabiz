@@ -72,6 +72,7 @@ export function InvoiceLineItemDialog({
   const debouncedItemSearch = useDebouncedValue(itemSearch.trim());
   const { data: itemsData, isLoading: isItemsLoading } = useItems({
     search: debouncedItemSearch || undefined,
+    isActive: true,
     limit: 5,
   });
   const items = itemsData?.data || [];
@@ -227,8 +228,9 @@ export function InvoiceLineItemDialog({
                       }}
                       searchValue={itemSearch}
                       onSearchValueChange={setItemSearch}
-                      options={items.filter((entry) => entry.isActive)}
+                      options={items}
                       selectedOption={selectedItem}
+                      includeSelectedOptionInList={false}
                       getOptionValue={(entry) => entry.id}
                       getOptionLabel={(entry) => `${entry.code} - ${entry.name}`}
                       getOptionSearchValue={(entry) => `${entry.code} ${entry.name}`}

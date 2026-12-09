@@ -4,6 +4,7 @@ import { use, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { ArrowLeft, Factory, PackageOpen } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -121,7 +122,7 @@ const pushFrameJobOrderToProduction = async (id: string) => {
 
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error || "Failed to push job order to production");
+    throw new Error(body?.error || "Failed to push job order to production", { cause: body });
   }
 
   return response.json() as Promise<{
@@ -209,11 +210,11 @@ export default function FrameJobOrderDetailsPage({ params }: PageProps) {
   const { id } = use(params);
   const queryClient = useQueryClient();
   const t = useTranslations("frameJobOrderDetailsPage");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const tCommon = useTranslations("common");
   const [materialDialogOpen, setMaterialDialogOpen] = useState(false);
   const [selectedWarehouse, setSelectedWarehouse] = useState("");
-  const [materialRequestError, setMaterialRequestError] =
-    useState<ProductionMaterialRequestErrorCode | null>(null);
+  const [materialRequestError, setMaterialRequestError] = useState<string | null>(null);
   const canCreateMaterialRequest = useCanCreate(RESOURCES.STOCK_REQUESTS);
   const canManageMaterialRequest = useCanEdit(RESOURCES.STOCK_REQUESTS);
 
@@ -325,9 +326,11 @@ export default function FrameJobOrderDetailsPage({ params }: PageProps) {
               : t("success.cancel");
       toast.success(successMessage);
     } catch (mutationError) {
-      const code = getProductionMaterialRequestErrorCode(mutationError);
-      setMaterialRequestError(code);
-      if (action !== "create") toast.error(getMaterialRequestErrorMessage(code));
+      const message =
+        getTransactionEntryErrorMessage(mutationError, tEntryErrors) ??
+        getMaterialRequestErrorMessage(getProductionMaterialRequestErrorCode(mutationError));
+      setMaterialRequestError(message);
+      if (action !== "create") toast.error(message);
     }
   };
 
@@ -340,7 +343,10 @@ export default function FrameJobOrderDetailsPage({ params }: PageProps) {
         t("productionSent", { code: result.manufacturingOrder.manufacturingOrderCode })
       );
     } catch (mutationError) {
-      toast.error(mutationError instanceof Error ? mutationError.message : t("productionFailed"));
+      toast.error(
+        getTransactionEntryErrorMessage(mutationError, tEntryErrors) ??
+          (mutationError instanceof Error ? mutationError.message : t("productionFailed"))
+      );
     }
   };
 
@@ -572,9 +578,7 @@ export default function FrameJobOrderDetailsPage({ params }: PageProps) {
           )}
 
           {materialRequestError && !materialDialogOpen ? (
-            <p className="text-sm text-destructive">
-              {getMaterialRequestErrorMessage(materialRequestError)}
-            </p>
+            <p className="text-sm text-destructive">{materialRequestError}</p>
           ) : null}
         </CardContent>
       </Card>
@@ -604,9 +608,7 @@ export default function FrameJobOrderDetailsPage({ params }: PageProps) {
               scope="current_business_unit"
             />
             {materialRequestError ? (
-              <p className="text-sm text-destructive">
-                {getMaterialRequestErrorMessage(materialRequestError)}
-              </p>
+              <p className="text-sm text-destructive">{materialRequestError}</p>
             ) : null}
           </div>
           <DialogFooter>

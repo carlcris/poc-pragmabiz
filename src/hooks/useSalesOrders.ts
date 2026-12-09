@@ -200,10 +200,6 @@ export function useConvertToInvoice() {
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
       queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
-      toast.success("Sales order converted to invoice successfully");
-    },
-    onError: (error: Error) => {
-      toast.error(error.message || "Failed to convert sales order to invoice");
     },
   });
 }
@@ -216,9 +212,6 @@ export function useCreateFrameJobOrder() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [SALES_ORDERS_KEY] });
       queryClient.invalidateQueries({ queryKey: ["frame-job-orders"] });
-    },
-    onError: (error: Error) => {
-      toast.error(error.message || "Failed to create job order");
     },
   });
 }

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
 import { MobileHeader } from "@/components/mobile/MobileHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,8 +11,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { MobileAlert } from "@/components/mobile/MobileAlert";
 import { MobileConfirmDialog } from "@/components/mobile/MobileConfirmDialog";
-import { useUserVanWarehouse } from "@/hooks/useVanWarehouse";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { DataTablePagination } from "@/components/shared/DataTablePagination";
+import { useUserVanWarehouse, useVanAdjustmentItems } from "@/hooks/useVanWarehouse";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
+import type { VanAdjustmentItemOption } from "@/types/van-item-options";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle,
   AlertCircle,
@@ -25,17 +30,7 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 
-type InventoryItem = {
-  itemId: string;
-  itemCode: string;
-  itemName: string;
-  currentStock: number;
-  uomId: string;
-  uomName: string;
-  unitCost: number;
-};
-
-type AdjustmentItem = InventoryItem & {
+type AdjustmentItem = VanAdjustmentItemOption & {
   countedQty: number;
 };
 
@@ -58,10 +53,15 @@ type AdjustmentPayload = {
 };
 
 export default function EndOfDayPage() {
+  const tCatalog = useTranslations("vanSalesItemPicker");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
+  const tCommon = useTranslations("common");
   const { data: vanData, isLoading: vanLoading } = useUserVanWarehouse();
   const queryClient = useQueryClient();
   const [adjustmentItems, setAdjustmentItems] = useState<AdjustmentItem[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
+  const [itemPage, setItemPage] = useState(1);
+  const debouncedSearch = useDebouncedValue(searchTerm.trim());
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
   const [showConfirm, setShowConfirm] = useState(false);
@@ -77,16 +77,25 @@ export default function EndOfDayPage() {
     variant: "default",
   });
 
-  const { data: inventoryData, isLoading: inventoryLoading } = useQuery({
-    queryKey: ["van-inventory", vanData?.vanWarehouseId],
-    queryFn: async () => {
-      if (!vanData?.vanWarehouseId) return null;
-      const response = await fetch(`/api/warehouses/${vanData.vanWarehouseId}/inventory`);
-      if (!response.ok) throw new Error("Failed to fetch inventory");
-      return response.json();
-    },
-    enabled: !!vanData?.vanWarehouseId,
-  });
+  const {
+    data: inventoryData,
+    isLoading: inventoryLoading,
+    isError: inventoryError,
+    refetch: reloadInventory,
+  } = useVanAdjustmentItems(vanData?.vanWarehouseId, debouncedSearch, itemPage);
+  const items = inventoryData?.data ?? [];
+  const pagination = inventoryData?.pagination;
+
+  useEffect(() => {
+    if (pagination?.page === itemPage && itemPage > Math.max(1, pagination.totalPages)) {
+      setItemPage(Math.max(1, pagination.totalPages));
+    }
+  }, [itemPage, pagination]);
+
+  const changeItemSearch = (value: string) => {
+    setSearchTerm(value);
+    setItemPage(1);
+  };
 
   const createAdjustmentMutation = useMutation({
     mutationFn: async (data: AdjustmentPayload) => {
@@ -96,8 +105,8 @@ export default function EndOfDayPage() {
         body: JSON.stringify(data),
       });
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to create adjustment");
+        const error = await response.json().catch(() => null);
+        throw new Error(error?.error || tCatalog("countSaveFailed"), { cause: error });
       }
       return response.json();
     },
@@ -113,42 +122,25 @@ export default function EndOfDayPage() {
       setAdjustmentItems([]);
       setReason("");
       setNotes("");
-      setSearchTerm("");
+      changeItemSearch("");
     },
     onError: (error: Error) => {
       setAlertState({
         open: true,
-        title: "Error",
-        description: error.message,
+        title: tCommon("error"),
+        description: getTransactionEntryErrorMessage(error, tEntryErrors) ?? error.message,
         variant: "destructive",
       });
     },
   });
 
-  const allInventory: InventoryItem[] =
-    (inventoryData?.data?.inventory as InventoryItem[] | undefined) || [];
-
-  const filteredItems = searchTerm
-    ? allInventory.filter((item) => {
-        const alreadyAdded = adjustmentItems.some((adj) => adj.itemId === item.itemId);
-        if (alreadyAdded) return false;
-
-        const query = searchTerm.toLowerCase();
-        return (
-          item.itemName.toLowerCase().includes(query) || item.itemCode.toLowerCase().includes(query)
-        );
-      })
-    : [];
-
-  const addItem = (item: InventoryItem) => {
-    setAdjustmentItems([
-      ...adjustmentItems,
-      {
-        ...item,
-        countedQty: item.currentStock,
-      },
-    ]);
-    setSearchTerm("");
+  const addItem = (item: VanAdjustmentItemOption) => {
+    setAdjustmentItems((current) =>
+      current.some(({ itemId }) => itemId === item.itemId)
+        ? current
+        : [...current, { ...item, countedQty: item.currentStock }]
+    );
+    changeItemSearch("");
   };
 
   const updateCount = (itemId: string, countedQty: number) => {
@@ -268,9 +260,9 @@ export default function EndOfDayPage() {
             <div className="relative">
               <Search className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
               <Input
-                placeholder="Search items..."
+                placeholder={tCatalog("search")}
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => changeItemSearch(e.target.value)}
                 className="pl-9"
               />
             </div>
@@ -278,7 +270,16 @@ export default function EndOfDayPage() {
         </Card>
 
         {/* Item List */}
-        {inventoryLoading ? (
+        {inventoryError ? (
+          <Alert variant="destructive">
+            <AlertDescription className="flex flex-wrap items-center gap-3">
+              {tCatalog("loadFailed")}
+              <Button variant="outline" size="sm" onClick={() => void reloadInventory()}>
+                {tCatalog("retry")}
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : inventoryLoading ? (
           <div className="space-y-3">
             {[1, 2, 3].map((i) => (
               <Card key={i}>
@@ -295,31 +296,52 @@ export default function EndOfDayPage() {
               </Card>
             ))}
           </div>
-        ) : filteredItems.length > 0 ? (
+        ) : items.length > 0 ? (
           <div className="space-y-3">
-            {filteredItems.map((item) => (
-              <Card
-                key={item.itemId}
-                className="cursor-pointer transition-shadow hover:shadow-md"
-                onClick={() => addItem(item)}
-              >
-                <CardContent className="p-4">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-lg bg-primary/10">
-                      <Package className="h-6 w-6 text-primary" />
-                    </div>
-                    <div className="flex-1">
-                      <p className="text-sm font-medium">{item.itemName}</p>
-                      <p className="text-xs text-gray-500">{item.itemCode}</p>
-                      <p className="mt-1 text-xs text-gray-600">
-                        Stock: {item.currentStock} {item.uomName}
-                      </p>
-                    </div>
-                    <Plus className="h-5 w-5 flex-shrink-0 text-primary" />
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
+            {items.map((item) => {
+              const isInCount = adjustmentItems.some(({ itemId }) => itemId === item.itemId);
+              return (
+                <Card key={item.itemId}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-auto w-full justify-start gap-3 whitespace-normal p-4 text-left"
+                    onClick={() => addItem(item)}
+                    disabled={isInCount}
+                  >
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+                      <Package className="text-primary" />
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="text-sm font-medium">{item.itemName}</span>
+                      <span className="text-xs text-muted-foreground">{item.itemCode}</span>
+                      <span className="mt-1 text-xs text-muted-foreground">
+                        {tCatalog("stockQuantity", {
+                          quantity: item.currentStock,
+                          unit: item.uomName,
+                        })}
+                      </span>
+                    </span>
+                    {isInCount ? (
+                      <span className="text-xs text-muted-foreground">
+                        {tCatalog("alreadyInCount")}
+                      </span>
+                    ) : (
+                      <Plus className="text-primary" />
+                    )}
+                  </Button>
+                </Card>
+              );
+            })}
+            {pagination && pagination.totalPages > 1 && (
+              <DataTablePagination
+                currentPage={pagination.page}
+                totalPages={pagination.totalPages}
+                pageSize={pagination.limit}
+                totalItems={pagination.total}
+                onPageChange={setItemPage}
+              />
+            )}
           </div>
         ) : null}
 
@@ -451,23 +473,22 @@ export default function EndOfDayPage() {
         )}
 
         {/* Empty State */}
-        {adjustmentItems.length === 0 && filteredItems.length === 0 && !inventoryLoading && (
-          <Card>
-            <CardContent className="pt-6">
-              <div className="space-y-3 text-center">
-                <CheckCircle className="mx-auto h-16 w-16 text-gray-300" />
-                <h3 className="text-lg font-semibold text-gray-700">
-                  {searchTerm ? "No Items Found" : "Search for Items"}
-                </h3>
-                <p className="text-sm text-gray-500">
-                  {searchTerm
-                    ? "No items match your search"
-                    : "Use the search box above to find items to count"}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        )}
+        {adjustmentItems.length === 0 &&
+          items.length === 0 &&
+          !inventoryLoading &&
+          !inventoryError && (
+            <Card>
+              <CardContent className="pt-6">
+                <div className="space-y-3 text-center">
+                  <CheckCircle className="mx-auto h-16 w-16 text-gray-300" />
+                  <h3 className="text-lg font-semibold text-gray-700">{tCatalog("empty")}</h3>
+                  <p className="text-sm text-gray-500">
+                    {tCatalog(searchTerm ? "noMatches" : "noCountableItems")}
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+          )}
       </div>
 
       {/* Confirm Dialog */}

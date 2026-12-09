@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useForm, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useLocale, useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { Lock } from "lucide-react";
 import { BusinessUnitSelect } from "@/components/business-units/BusinessUnitSelect";
 import {
@@ -107,6 +108,7 @@ const today = () => new Date().toISOString().split("T")[0];
 
 export function StockRequestEditor({ stockRequest }: StockRequestEditorProps) {
   const t = useTranslations("stockRequestPage");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const tValidation = useTranslations("stockRequestValidation");
   const locale = useLocale();
   const router = useRouter();
@@ -116,6 +118,7 @@ export function StockRequestEditor({ stockRequest }: StockRequestEditorProps) {
   const draftMutationMessages = (success: string) => ({
     success,
     fallbackError: t("saveFailed"),
+    getTransactionError: (error: unknown) => getTransactionEntryErrorMessage(error, tEntryErrors),
     errors: {
       STOCK_REQUEST_SAVE_FAILED: t("saveFailed"),
       STOCK_REQUEST_UNAUTHORIZED: t("authenticationRequired"),

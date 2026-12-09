@@ -15,8 +15,8 @@ export type SalesOrderConfirmation = Pick<Tables<"sales_orders">, "id" | "busine
 export class SalesOrderMutationError extends Error {
   readonly code: SalesOrderMutationErrorCode;
 
-  constructor(message: string, code: SalesOrderMutationErrorCode) {
-    super(message);
+  constructor(message: string, code: SalesOrderMutationErrorCode, cause?: unknown) {
+    super(message, { cause });
     this.name = "SalesOrderMutationError";
     this.code = code;
   }
@@ -57,7 +57,7 @@ const parseSalesOrderMutationError = async (
     "code" in payload && isSalesOrderMutationErrorCode(payload.code)
       ? payload.code
       : "SALES_ORDER_SAVE_FAILED";
-  return new SalesOrderMutationError(message, code);
+  return new SalesOrderMutationError(message, code, payload);
 };
 
 export interface SalesOrdersResponse {
@@ -199,7 +199,7 @@ export const salesOrdersApi = {
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({ error: "Failed to convert to invoice" }));
-      throw new Error(error.error || "Failed to convert sales order to invoice");
+      throw new Error(error.error || "Failed to convert sales order to invoice", { cause: error });
     }
     return response.json();
   },
@@ -217,7 +217,7 @@ export const salesOrdersApi = {
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({ error: "Failed to create job order" }));
-      throw new Error(error.error || "Failed to create job order");
+      throw new Error(error.error || "Failed to create job order", { cause: error });
     }
     return response.json();
   },

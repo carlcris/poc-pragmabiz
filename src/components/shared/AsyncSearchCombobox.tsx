@@ -21,6 +21,8 @@ type AsyncSearchComboboxProps<T> = {
   onSearchValueChange?: (value: string) => void;
   options: T[];
   selectedOption?: T | null;
+  /** Keep a selected label without adding the selection to the selectable results. */
+  includeSelectedOptionInList?: boolean;
   getOptionValue: (option: T) => string;
   getOptionLabel: (option: T) => string;
   getOptionSearchValue?: (option: T) => string;
@@ -77,6 +79,7 @@ export function AsyncSearchCombobox<T>({
   onSearchValueChange,
   options,
   selectedOption = null,
+  includeSelectedOptionInList = true,
   getOptionValue,
   getOptionLabel,
   getOptionSearchValue,
@@ -107,7 +110,7 @@ export function AsyncSearchCombobox<T>({
   const normalizedSearch = currentSearch.trim().toLowerCase();
 
   const mergedOptions = useMemo(() => {
-    if (!selectedOption) return options;
+    if (!includeSelectedOptionInList || !selectedOption) return options;
 
     const selectedValue = getOptionValue(selectedOption);
     if (options.some((option) => getOptionValue(option) === selectedValue)) {
@@ -129,6 +132,7 @@ export function AsyncSearchCombobox<T>({
     getOptionLabel,
     getOptionSearchValue,
     getOptionValue,
+    includeSelectedOptionInList,
     normalizedSearch,
     options,
     selectedOption,

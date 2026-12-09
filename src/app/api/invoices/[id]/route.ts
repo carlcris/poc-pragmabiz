@@ -1,9 +1,19 @@
+import {
+  readTransactionEntryPayload,
+  requireTransactionEntryContext,
+  INVOICE_ENTRY_KEYS,
+  INVOICE_LINE_KEYS,
+} from "@/lib/server/transaction-entry-request";
+import {
+  transactionEntryErrorResponse,
+  unexpectedTransactionEntryErrorResponse,
+} from "@/lib/server/transaction-entry-errors";
+import { recordTransactionEntryActivity } from "@/lib/server/transaction-entry-activity";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { RESOURCES } from "@/constants/resources";
-import type { UpdateInvoiceRequest, CreateInvoiceRequest } from "@/types/invoice";
 import { syncSalesOrderInvoiceStatus } from "@/app/api/invoices/_shared";
 import {
   loadSalesOrderFrameDetails,
@@ -79,28 +89,6 @@ const INVOICE_ITEM_DETAIL_SELECT = `
     code,
     name
   )
-` as const;
-
-const INVOICE_UPDATE_SOURCE_SELECT = `
-  company_id,
-  status,
-  subtotal,
-  discount_amount,
-  tax_amount,
-  total_amount,
-  custom_fields,
-  customer_id,
-  warehouse_id,
-  invoice_date,
-  due_date,
-  amount_paid,
-  billing_address_line1,
-  billing_city,
-  billing_state,
-  billing_postal_code,
-  billing_country,
-  payment_terms,
-  notes
 ` as const;
 
 const MAX_DOCUMENT_LINES = 200;
@@ -332,150 +320,33 @@ async function GETHandler(request: NextRequest, { params }: { params: Promise<{ 
 // PUT /api/invoices/[id]
 async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const unauthorized = await requirePermission(RESOURCES.SALES_INVOICES, "edit");
-    if (unauthorized) return unauthorized;
-
+    const context = await requireTransactionEntryContext(RESOURCES.SALES_INVOICES, "edit");
+    if ("status" in context) return context;
     const { id } = await params;
-    const body = (await request.json()) as UpdateInvoiceRequest;
-    const { supabase, currentBusinessUnitId } = await createServerClientWithBU();
-
-    // Check authentication
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-    if (!currentBusinessUnitId) {
-      return NextResponse.json({ error: "Business unit context required" }, { status: 400 });
-    }
-
-    // Fetch existing invoice
-    const { data: existingInvoice, error: fetchError } = await supabase
-      .from("sales_invoices")
-      .select(INVOICE_UPDATE_SOURCE_SELECT)
-      .eq("id", id)
-      .eq("business_unit_id", currentBusinessUnitId)
-      .is("deleted_at", null)
-      .single();
-
-    if (fetchError || !existingInvoice) {
-      return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
-    }
-
-    // Only draft invoices can be edited
-    if (existingInvoice.status !== "draft") {
-      return NextResponse.json({ error: "Only draft invoices can be edited" }, { status: 400 });
-    }
-
-    // Calculate totals if line items provided
-    let subtotal = existingInvoice.subtotal;
-    let totalDiscount = existingInvoice.discount_amount;
-    let totalTax = existingInvoice.tax_amount;
-    let totalAmount = existingInvoice.total_amount;
-
-    if (body.lineItems) {
-      subtotal = 0;
-      totalDiscount = 0;
-      totalTax = 0;
-
-      const lineItems = (body.lineItems || []) as CreateInvoiceRequest["lineItems"];
-
-      const processedItems = lineItems.map((item, index) => {
-        const quantity = Number(item.quantity);
-        const rate = Number(item.unitPrice);
-        const discountPercent = Number(item.discount || 0);
-        const taxPercent = Number(item.taxRate || 0);
-
-        const itemTotal = quantity * rate;
-        const discountAmount = (itemTotal * discountPercent) / 100;
-        const taxableAmount = itemTotal - discountAmount;
-        const taxAmount = (taxableAmount * taxPercent) / 100;
-        const lineTotal = taxableAmount + taxAmount;
-
-        subtotal += itemTotal;
-        totalDiscount += discountAmount;
-        totalTax += taxAmount;
-
-        return {
-          company_id: existingInvoice.company_id,
-          invoice_id: id,
-          item_id: item.itemId,
-          item_description: item.description || "",
-          quantity,
-          uom_id: item.uomId,
-          pricing_tier: item.pricingTier || null,
-          pricing_tier_name: item.pricingTierName || null,
-          rate,
-          discount_percent: discountPercent,
-          discount_amount: discountAmount,
-          tax_percent: taxPercent,
-          tax_amount: taxAmount,
-          line_total: lineTotal,
-          sort_order: index,
-          created_by: user.id,
-          updated_by: user.id,
-        };
-      });
-
-      totalAmount = subtotal - totalDiscount + totalTax;
-
-      // Delete existing items
-      await supabase.from("sales_invoice_items").delete().eq("invoice_id", id);
-
-      // Insert new items
-      const { error: itemsError } = await supabase
-        .from("sales_invoice_items")
-        .insert(processedItems);
-
-      if (itemsError) {
-        return NextResponse.json({ error: "Failed to update invoice items" }, { status: 500 });
-      }
-    }
-
-    // Update invoice
-    const nextCustomFields =
-      "locationId" in body
-        ? {
-            ...(existingInvoice.custom_fields || {}),
-            locationId: body.locationId || null,
-          }
-        : existingInvoice.custom_fields;
-
-    const { error: updateError } = await supabase
-      .from("sales_invoices")
-      .update({
-        customer_id: body.customerId ?? existingInvoice.customer_id,
-        warehouse_id: body.warehouseId ?? existingInvoice.warehouse_id,
-        custom_fields: nextCustomFields,
-        invoice_date: body.invoiceDate ?? existingInvoice.invoice_date,
-        due_date: body.dueDate ?? existingInvoice.due_date,
-        subtotal,
-        discount_amount: totalDiscount,
-        tax_amount: totalTax,
-        total_amount: totalAmount,
-        amount_due: totalAmount - existingInvoice.amount_paid,
-        billing_address_line1: body.billingAddress ?? existingInvoice.billing_address_line1,
-        billing_city: body.billingCity ?? existingInvoice.billing_city,
-        billing_state: body.billingState ?? existingInvoice.billing_state,
-        billing_postal_code: body.billingPostalCode ?? existingInvoice.billing_postal_code,
-        billing_country: body.billingCountry ?? existingInvoice.billing_country,
-        payment_terms: body.paymentTerms ?? existingInvoice.payment_terms,
-        notes: body.notes ?? existingInvoice.notes,
-        updated_by: user.id,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", id);
-
-    if (updateError) {
-      return NextResponse.json({ error: "Failed to update invoice" }, { status: 500 });
-    }
-
-    return NextResponse.json({ success: true });
-  } catch {
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+      return transactionEntryErrorResponse("TRANSACTION_ENTRY_INVALID");
+    const payload = await readTransactionEntryPayload(request, {
+      keys: INVOICE_ENTRY_KEYS,
+      lineKey: "lineItems",
+      lineKeys: INVOICE_LINE_KEYS,
+      requireLines: false,
+      forbiddenKeys: ["salesOrderId", "primaryEmployeeId"],
+    });
+    if (payload instanceof NextResponse) return payload;
+    const { supabase, companyId, currentBusinessUnitId, userId } = context;
+    const { data, error } = await supabase.rpc("save_sales_invoice_transaction", {
+      p_company_id: companyId,
+      p_business_unit_id: currentBusinessUnitId,
+      p_user_id: userId,
+      p_invoice_id: id,
+      p_payload: payload,
+    });
+    if (error || !data)
+      return unexpectedTransactionEntryErrorResponse("Failed to save sales_invoices", error);
+    recordTransactionEntryActivity(data);
+    return NextResponse.json(data);
+  } catch (error) {
+    return unexpectedTransactionEntryErrorResponse("Failed to save sales_invoices", error);
   }
 }
 
@@ -604,6 +475,7 @@ export const PUT = withActivityLogging(PUTHandler, {
   action: "update",
   resourceType: "invoices",
   route: "/api/invoices/[id]",
+  captureRequestBody: false,
 });
 export const DELETE = withActivityLogging(DELETEHandler, {
   action: "delete",

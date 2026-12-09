@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { toast } from "sonner";
 import dynamic from "next/dynamic";
 import {
@@ -90,6 +91,7 @@ export default function SalesOrdersPage() {
   const t = useTranslations("salesOrdersPage");
   const tCommon = useTranslations("common");
   const tJobOrder = useTranslations("frameJobOrderToasts");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const locale = useLocale();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -211,11 +213,15 @@ export default function SalesOrdersPage() {
         warehouseId: selectedWarehouse,
         locationId: selectedLocation || undefined,
       });
+      toast.success(t("invoiceCreated"));
       setWarehouseDialogOpen(false);
       // Navigate to invoices page after conversion
       router.push("/sales/invoices");
-    } catch {
-      // Error is handled by the mutation hook with toast
+    } catch (error) {
+      toast.error(
+        getTransactionEntryErrorMessage(error, tEntryErrors) ??
+          (error instanceof Error && error.message ? error.message : t("invoiceCreateFailed"))
+      );
     }
   };
 
@@ -242,8 +248,11 @@ export default function SalesOrdersPage() {
 
       toast.success(tJobOrder("created"));
       router.push(`/sales/frame-job-orders/${result.frameJobOrder.id}`);
-    } catch {
-      // Error is handled by the mutation hook with toast
+    } catch (error) {
+      toast.error(
+        getTransactionEntryErrorMessage(error, tEntryErrors) ??
+          (error instanceof Error && error.message ? error.message : tJobOrder("createFailed"))
+      );
     }
   };
 

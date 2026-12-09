@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { NextRequest, NextResponse } from "next/server";
@@ -218,6 +219,8 @@ async function PATCHHandler(request: NextRequest, { params }: { params: Promise<
         p_outputs: data.outputs !== undefined ? JSON.parse(JSON.stringify(data.outputs)) : null,
       }
     );
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(rpcError);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (rpcError) {
       if (rpcError.code === "23505") {

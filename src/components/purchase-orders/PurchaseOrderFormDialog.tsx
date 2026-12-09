@@ -1,5 +1,6 @@
 "use client";
 
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -65,6 +66,7 @@ export function PurchaseOrderFormDialog({
   initialActiveTab,
 }: PurchaseOrderFormDialogProps) {
   const t = useTranslations("purchaseOrderForm");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const tValidation = useTranslations("purchaseOrderValidation");
   const isEditMode = !!purchaseOrder;
   const { formatCurrency } = useCurrency();
@@ -267,7 +269,7 @@ export function PurchaseOrderFormDialog({
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : isEditMode ? t("updateError") : t("createError");
-      toast.error(errorMessage);
+      toast.error(getTransactionEntryErrorMessage(error, tEntryErrors) ?? errorMessage);
     }
   };
 

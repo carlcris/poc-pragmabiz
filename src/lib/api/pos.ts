@@ -1,5 +1,9 @@
 import { apiClient } from "@/lib/api";
-import type { POSTransaction, POSTransactionCreate } from "@/types/pos";
+import type {
+  POSTransaction,
+  POSTransactionCheckoutResponse,
+  POSTransactionCreate,
+} from "@/types/pos";
 import type { PaginatedResponse, ApiQueryParams } from "@/types/api";
 
 // POS API endpoints - Updated 2025-11-20
@@ -23,7 +27,10 @@ export const posApi = {
 
   // Create transaction
   createTransaction: async (data: POSTransactionCreate) => {
-    const response = await apiClient.post<POSTransaction>("/api/pos/transactions", data);
+    const response = await apiClient.post<POSTransactionCheckoutResponse>(
+      "/api/pos/transactions",
+      data
+    );
     return response;
   },
 

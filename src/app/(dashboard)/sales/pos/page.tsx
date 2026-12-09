@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { AlertCircle, Banknote, CreditCard, Search, Smartphone, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { useItems } from "@/hooks/useItems";
@@ -60,6 +61,7 @@ type POSCartLine = POSCartItem & {
 
 export default function POSPage() {
   const t = useTranslations("posPage");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const walkInCustomerOption = useMemo<Customer>(
     () => ({
       id: "walk-in",
@@ -118,6 +120,7 @@ export default function POSPage() {
     limit: LOOKUP_PAGE_SIZE,
     warehouseId: warehouseId || undefined,
     includeStock: true,
+    isActive: true,
     enabled: areItemQueriesEnabled,
   });
   const {
@@ -132,10 +135,7 @@ export default function POSPage() {
   const { data: selectedCustomer } = useCustomer(
     selectedCustomerId !== "walk-in" ? selectedCustomerId : ""
   );
-  const createTransaction = useCreatePOSTransaction({
-    success: t("transactionSuccess"),
-    error: t("transactionError"),
-  });
+  const createTransaction = useCreatePOSTransaction();
 
   const items = useMemo(() => (itemsData?.data || []) as ItemWithStock[], [itemsData]);
   const pricingItemIds = useMemo(
@@ -410,7 +410,7 @@ export default function POSPage() {
   }, [resolvedCustomerPricing?.data, selectedCustomerId]);
 
   const handleCheckout = async () => {
-    if (cart.length === 0) return;
+    if (createTransaction.isPending || cart.length === 0) return;
 
     if (!warehouseId) {
       toast.error(t("warehouseRequired"));
@@ -439,31 +439,28 @@ export default function POSPage() {
       amount: paymentMethod === "cash" ? received : totalAmount,
     };
 
-    await createTransaction.mutateAsync({
-      customerId: selectedCustomerId !== "walk-in" ? selectedCustomerId : undefined,
-      warehouseId,
-      items: cart.map(
-        ({
-          id,
-          availableStock,
-          listPrice,
-          defaultPriceTier,
-          priceTiers,
-          standardPriceTiers,
-          ...item
-        }) => {
-          void id;
-          void availableStock;
-          void listPrice;
-          void defaultPriceTier;
-          void priceTiers;
-          void standardPriceTiers;
-          return item;
-        }
-      ),
-      payments: [payment],
-    });
+    try {
+      await createTransaction.mutateAsync({
+        customerId: selectedCustomerId !== "walk-in" ? selectedCustomerId : undefined,
+        warehouseId,
+        items: cart.map((item) => ({
+          itemId: item.itemId,
+          itemCode: item.itemCode,
+          itemName: item.itemName,
+          quantity: item.quantity,
+          pricingTier: item.pricingTier,
+          pricingTierName: item.pricingTierName,
+          unitPrice: item.unitPrice,
+          discount: item.discount,
+        })),
+        payments: [payment],
+      });
+    } catch (error) {
+      toast.error(getTransactionEntryErrorMessage(error, tEntryErrors) ?? t("transactionError"));
+      return;
+    }
 
+    toast.success(t("transactionSuccess"));
     setCart([]);
     setSelectedCustomerId("walk-in");
     setAmountReceived("");

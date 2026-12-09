@@ -1,5 +1,6 @@
 "use client";
 
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { useCallback, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -83,6 +84,7 @@ type Props = {
 
 export function TransformationTemplateFormDialog({ open, onOpenChange, template }: Props) {
   const t = useTranslations("transformation");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
 
   // Line items state
   const [inputs, setInputs] = useState<TransformationItemFormValues[]>([]);
@@ -386,6 +388,11 @@ export function TransformationTemplateFormDialog({ open, onOpenChange, template 
       setAdditionalOutputs([]);
       setCopiedFromTemplateId(undefined);
     } catch (error) {
+      const itemError = getTransactionEntryErrorMessage(error, tEntryErrors);
+      if (itemError) {
+        form.setError("root", { type: "manual", message: itemError });
+        return;
+      }
       if (getApiErrorCode(error, ADDITIONAL_OUTPUT_IMAGE_SAVE_ERROR_CODES)) {
         form.setError("root", {
           type: "additionalOutputImage",

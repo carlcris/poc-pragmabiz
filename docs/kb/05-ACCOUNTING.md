@@ -656,63 +656,13 @@ class COGSPostingService {
 }
 ```
 
-### POS Posting Service
+### POS checkout posting
 
-```typescript
-// Location: src/services/accounting/posPosting.ts
-
-class POSPostingService {
-  /**
-   * Post POS transaction
-   * DR  Cash
-   * CR  Sales Revenue
-   * DR  Cost of Goods Sold
-   * CR  Inventory
-   */
-  async postPOSTransaction(transactionId: string): Promise<void> {
-    const transaction = await getPOSTransaction(transactionId)
-
-    const totalCost = calculateTotalCost(transaction.items)
-
-    const journalEntry = {
-      entry_date: transaction.transaction_date,
-      description: `POS transaction ${transaction.transaction_number}`,
-      source: 'pos',
-      source_id: transactionId,
-      lines: [
-        // Revenue recognition
-        {
-          account_id: CASH_ACCOUNT_ID,
-          description: 'POS cash sale',
-          debit: transaction.total_amount,
-          credit: 0
-        },
-        {
-          account_id: SALES_REVENUE_ACCOUNT_ID,
-          description: 'Sales revenue',
-          debit: 0,
-          credit: transaction.total_amount
-        },
-        // COGS recognition
-        {
-          account_id: COGS_ACCOUNT_ID,
-          description: 'Cost of goods sold',
-          debit: totalCost,
-          credit: 0
-        },
-        {
-          account_id: INVENTORY_ACCOUNT_ID,
-          description: 'Reduce inventory',
-          debit: 0,
-          credit: totalCost
-        }
-      ]
-    }
-
-    await createAndPostJournalEntry(journalEntry)
-  }
-}
-```
+`checkout_pos_transaction` owns sale and COGS journal writes together with the POS sale,
+payments, paid invoice, and stock movement. It validates active selections before writing and
+rolls back the checkout if required accounting setup or any integrity write fails. Sale posting
+debits Cash and credits Revenue and any VAT liability; COGS posting debits COGS and credits
+Inventory. The API does not orchestrate these as separate service calls.
 
 ### Journal Validation Service
 
@@ -881,7 +831,7 @@ Assets, liabilities, and equity as of a date.
 - **AR Posting Service**: `src/services/accounting/arPosting.ts`
 - **AP Posting Service**: `src/services/accounting/apPosting.ts`
 - **COGS Posting Service**: `src/services/accounting/cogsPosting.ts`
-- **POS Posting Service**: `src/services/accounting/posPosting.ts`
+- **POS Checkout RPC**: `checkout_pos_transaction`, defined in `supabase/migrations/20261208110000_atomic_transaction_item_entry.sql`
 
 ## Migration History
 

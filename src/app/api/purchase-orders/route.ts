@@ -1,9 +1,16 @@
+import {
+  readTransactionEntryPayload,
+  requireTransactionEntryContext,
+  PURCHASE_ORDER_ENTRY_KEYS,
+  PURCHASE_ORDER_LINE_KEYS,
+} from "@/lib/server/transaction-entry-request";
+import { unexpectedTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
+import { recordTransactionEntryActivity } from "@/lib/server/transaction-entry-activity";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { RESOURCES } from "@/constants/resources";
-import type { CreatePurchaseOrderRequest } from "@/types/purchase-order";
 import type { Tables } from "@/types/supabase";
 
 const DEFAULT_PAGE_SIZE = 10;
@@ -54,17 +61,11 @@ type PurchaseOrderQueryRow = Pick<
   items?: PurchaseOrderItemQueryRow[] | null;
 };
 
-type PurchaseOrderCreateBody = CreatePurchaseOrderRequest & {
-  orderCode?: string;
-  status?: string;
-};
-
-type PurchaseOrderItemInput = PurchaseOrderCreateBody["items"][number];
-
 // GET /api/purchase-orders
 async function GETHandler(request: NextRequest) {
   try {
-    await requirePermission(RESOURCES.PURCHASE_ORDERS, "view");
+    const unauthorized = await requirePermission(RESOURCES.PURCHASE_ORDERS, "view");
+    if (unauthorized) return unauthorized;
     const { supabase, currentBusinessUnitId } = await createServerClientWithBU();
     const { searchParams } = new URL(request.url);
 
@@ -270,143 +271,29 @@ async function GETHandler(request: NextRequest) {
 // POST /api/purchase-orders
 async function POSTHandler(request: NextRequest) {
   try {
-    await requirePermission(RESOURCES.PURCHASE_ORDERS, "create");
-    const { supabase, currentBusinessUnitId } = await createServerClientWithBU();
-    const body = (await request.json()) as PurchaseOrderCreateBody;
-
-    // Check authentication
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    if (!currentBusinessUnitId) {
-      return NextResponse.json({ error: "Business unit context required" }, { status: 400 });
-    }
-
-    // Get user's company
-    const { data: userData } = await supabase
-      .from("users")
-      .select("company_id")
-      .eq("id", user.id)
-      .single();
-
-    if (!userData?.company_id) {
-      return NextResponse.json({ error: "User company not found" }, { status: 400 });
-    }
-
-    // Validate line items exist
-    if (!body.items || body.items.length === 0) {
-      return NextResponse.json(
-        { error: "Purchase order must have at least one item" },
-        { status: 400 }
-      );
-    }
-
-    const orderCode = body.orderCode?.trim();
-    if (orderCode) {
-      return NextResponse.json(
-        { error: "orderCode is generated automatically and must not be provided" },
-        { status: 400 }
-      );
-    }
-
-    // Calculate totals
-    let subtotal = 0;
-    const items = body.items.map((item: PurchaseOrderItemInput) => {
-      const itemSubtotal = Number(item.quantity) * item.rate;
-      const discountAmount = (itemSubtotal * (item.discountPercent || 0)) / 100;
-      const taxableAmount = itemSubtotal - discountAmount;
-      const taxAmount = (taxableAmount * (item.taxPercent || 0)) / 100;
-      const lineTotal = taxableAmount + taxAmount;
-
-      subtotal += itemSubtotal;
-
-      return {
-        ...item,
-        lineTotal,
-      };
+    const context = await requireTransactionEntryContext(RESOURCES.PURCHASE_ORDERS, "create");
+    if ("status" in context) return context;
+    const payload = await readTransactionEntryPayload(request, {
+      keys: PURCHASE_ORDER_ENTRY_KEYS,
+      lineKey: "items",
+      lineKeys: PURCHASE_ORDER_LINE_KEYS,
+      requireLines: true,
+      forbiddenKeys: ["orderCode"],
     });
-
-    const discountAmount = body.discountAmount || 0;
-    const taxAmount = body.taxAmount || 0;
-    const totalAmount = subtotal - discountAmount + taxAmount;
-
-    // Create purchase order
-    const { data: purchaseOrder, error: orderError } = await supabase
-      .from("purchase_orders")
-      .insert({
-        company_id: userData.company_id,
-        business_unit_id: currentBusinessUnitId,
-        supplier_id: body.supplierId,
-        order_date: body.orderDate || new Date().toISOString().split("T")[0],
-        expected_delivery_date: body.expectedDeliveryDate,
-        delivery_address_line1: body.deliveryAddress,
-        delivery_address_line2: body.deliveryAddressLine2,
-        delivery_city: body.deliveryCity,
-        delivery_state: body.deliveryState,
-        delivery_country: body.deliveryCountry,
-        delivery_postal_code: body.deliveryPostalCode,
-        subtotal,
-        discount_amount: discountAmount,
-        tax_amount: taxAmount,
-        total_amount: totalAmount,
-        status: body.status || "draft",
-        notes: body.notes,
-        created_by: user.id,
-        updated_by: user.id,
-      })
-      .select()
-      .single();
-
-    if (orderError) {
-      return NextResponse.json(
-        { error: orderError.message || "Failed to create purchase order" },
-        { status: 500 }
-      );
-    }
-
-    // Create line items
-    const lineItemsData = items.map((item) => ({
-      company_id: userData.company_id,
-      purchase_order_id: purchaseOrder.id,
-      item_id: item.itemId,
-      quantity: item.quantity,
-      uom_id: item.uomId,
-      rate: item.rate,
-      discount_percent: item.discountPercent || 0,
-      tax_percent: item.taxPercent || 0,
-      line_total: item.lineTotal,
-      quantity_received: 0,
-      created_by: user.id,
-      updated_by: user.id,
-    }));
-
-    const { error: itemsError } = await supabase.from("purchase_order_items").insert(lineItemsData);
-
-    if (itemsError) {
-      // Rollback: delete the order
-      await supabase.from("purchase_orders").delete().eq("id", purchaseOrder.id);
-      return NextResponse.json(
-        { error: itemsError.message || "Failed to create purchase order items" },
-        { status: 500 }
-      );
-    }
-
-    return NextResponse.json(
-      {
-        id: purchaseOrder.id,
-        orderCode: purchaseOrder.order_code,
-        totalAmount: Number(purchaseOrder.total_amount),
-      },
-      { status: 201 }
-    );
-  } catch {
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    if (payload instanceof NextResponse) return payload;
+    const { supabase, companyId, currentBusinessUnitId, userId } = context;
+    const { data, error } = await supabase.rpc("save_purchase_order_transaction", {
+      p_company_id: companyId,
+      p_business_unit_id: currentBusinessUnitId,
+      p_user_id: userId,
+      p_payload: payload,
+    });
+    if (error || !data)
+      return unexpectedTransactionEntryErrorResponse("Failed to save purchase_orders", error);
+    recordTransactionEntryActivity(data);
+    return NextResponse.json(data, { status: 201 });
+  } catch (error) {
+    return unexpectedTransactionEntryErrorResponse("Failed to save purchase_orders", error);
   }
 }
 
@@ -419,4 +306,5 @@ export const POST = withActivityLogging(POSTHandler, {
   action: "create",
   resourceType: "purchase_orders",
   route: "/api/purchase-orders",
+  captureRequestBody: false,
 });

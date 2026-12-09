@@ -1,5 +1,7 @@
 # POS-Accounting Integration - Implementation Status Report
 
+This historical implementation report is superseded by the [current POS checkout documentation](kb/08-POINT-OF-SALE.md). The former application-side posting and stock services have been replaced by atomic database checkout.
+
 **Date**: 2025-11-25
 **Status**: Phases 1-4 Complete (Implementation), Phase 5 In Progress (Testing)
 

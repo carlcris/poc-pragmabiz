@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { WAREHOUSE_DASHBOARD_QUERY_KEY } from "@/hooks/queryKeys";
+import {
+  OPERATIONS_OVERVIEW_QUERY_SEGMENT,
+  WAREHOUSE_DASHBOARD_QUERY_KEY,
+} from "@/hooks/queryKeys";
 import { useAuthStore } from "@/stores/authStore";
 import { useBusinessUnitStore } from "@/stores/businessUnitStore";
 import type {
   OperationsOverviewRange,
   WarehouseOperationsOverview,
 } from "@/types/warehouse-operations-overview";
-
-export const OPERATIONS_OVERVIEW_QUERY_SEGMENT = "operations-overview";
 
 // Nested under the warehouse dashboard key so every mutation that already invalidates
 // the dashboard (stock adjustments, moves, putaway, business-unit switches) refreshes

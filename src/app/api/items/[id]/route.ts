@@ -5,9 +5,18 @@ import {
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { NextRequest, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Item, ItemDetail, UpdateItemRequest, ItemPriceTier } from "@/types/item";
+import type {
+  Item,
+  ItemDetail,
+  UpdateItemRequest,
+  ItemPriceTier,
+  ItemActivationErrorCode,
+  ItemActivationResponse,
+} from "@/types/item";
 import type { Database } from "@/types/database.types";
 import { requirePermission } from "@/lib/auth";
+import { checkPermissionForUser } from "@/lib/auth/checkPermission";
+import { requireRequestContext } from "@/lib/auth/requestContext";
 import { RESOURCES } from "@/constants/resources";
 import { GRANULAR_CAPABILITIES } from "@/constants/granular-permissions";
 import { insertItemUnitOptionWithRetry } from "@/lib/items/insertItemUnitOption";
@@ -810,69 +819,139 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
   }
 }
 
-// DELETE /api/items/[id] - Soft delete item
-async function DELETEHandler(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+const MAX_ACTIVATION_BODY_BYTES = 1024;
+
+const activationError = (code: ItemActivationErrorCode, error: string, status: number) =>
+  NextResponse.json({ error, code }, { status });
+
+const invalidActivationRequest = () =>
+  activationError(
+    "ITEM_ACTIVATION_INVALID_REQUEST",
+    "Submit only an active or inactive item setting.",
+    400
+  );
+
+async function readActivationPayload(request: NextRequest): Promise<unknown> {
+  if (!request.body || Number(request.headers.get("content-length")) > MAX_ACTIVATION_BODY_BYTES) {
+    return null;
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
   try {
-    // Check permission
-    const unauthorized = await requirePermission(RESOURCES.ITEMS, "delete");
-    if (unauthorized) return unauthorized;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_ACTIVATION_BODY_BYTES) {
+        void reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
 
-    const { supabase } = await createServerClientWithBU();
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+  } catch {
+    return null;
+  }
+}
 
-    // Check authentication
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+// PATCH /api/items/[id] - Activate or deactivate an item without removing its records.
+async function PATCHHandler(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const context = await requireRequestContext();
+    if ("status" in context) {
+      return context.status === 401
+        ? activationError("ITEM_ACTIVATION_UNAUTHORIZED", "Sign in and try again.", 401)
+        : activationError(
+            "ITEM_ACTIVATION_FORBIDDEN",
+            "Your account cannot change item activation. Ask an administrator for access.",
+            403
+          );
+    }
+    const { supabase, userId, companyId, currentBusinessUnitId } = context;
+    const canEdit = await checkPermissionForUser(
+      { id: userId, companyId, businessUnitId: currentBusinessUnitId },
+      RESOURCES.ITEMS,
+      "edit"
+    );
+    if (!canEdit) {
+      return activationError(
+        "ITEM_ACTIVATION_FORBIDDEN",
+        "You cannot change item activation. Ask an administrator for access.",
+        403
+      );
     }
 
     const { id } = await params;
-    if (!isUuid(id)) {
-      return NextResponse.json({ error: "Invalid item id" }, { status: 400 });
+    if (!isUuid(id)) return invalidActivationRequest();
+
+    const body = await readActivationPayload(request);
+    if (
+      typeof body !== "object" ||
+      body === null ||
+      Array.isArray(body) ||
+      Object.keys(body).length !== 1 ||
+      !("isActive" in body) ||
+      typeof body.isActive !== "boolean"
+    ) {
+      return invalidActivationRequest();
     }
 
-    // Check if item exists
-    const { data: existing } = await supabase
+    // This single statement and the existing database triggers commit atomically.
+    const { data, error } = await supabase
       .from("items")
-      .select("id, item_code, item_name")
+      .update({ is_active: body.isActive, updated_by: userId })
       .eq("id", id)
+      .eq("company_id", companyId)
       .is("deleted_at", null)
+      .select("id, is_active, item_code, item_name")
       .maybeSingle();
 
-    if (!existing) {
-      return NextResponse.json({ error: "Item not found" }, { status: 404 });
+    if (error) {
+      console.error("Failed to change item activation", { itemId: id, companyId, error });
+      return error.code === "42501"
+        ? activationError(
+            "ITEM_ACTIVATION_FORBIDDEN",
+            "You cannot change item activation. Ask an administrator for access.",
+            403
+          )
+        : activationError(
+            "ITEM_ACTIVATION_FAILED",
+            "Could not change item activation. Try again.",
+            500
+          );
     }
-
-    // Soft delete (set deleted_at timestamp)
-    const { error: deleteError } = await supabase
-      .from("items")
-      .update({
-        deleted_at: new Date().toISOString(),
-        updated_by: user.id,
-      })
-      .eq("id", id);
-
-    if (deleteError) {
-      console.error("Failed to delete item", { itemId: id, error: deleteError });
-      return NextResponse.json({ error: "Failed to delete item" }, { status: 500 });
+    if (!data) {
+      return activationError(
+        "ITEM_ACTIVATION_NOT_FOUND",
+        "This item is no longer available. Refresh the list and select it again.",
+        404
+      );
     }
 
     setActivityContext({
-      entityId: existing.id,
-      entityCode: existing.item_code,
-      entityLabel: existing.item_name,
+      entityId: data.id,
+      entityCode: data.item_code,
+      entityLabel: data.item_name,
+      metadata: { isActive: body.isActive },
     });
 
-    return NextResponse.json({ message: "Item deleted successfully" });
+    return NextResponse.json({
+      data: { id: data.id, isActive: data.is_active === true },
+    } satisfies ItemActivationResponse);
   } catch (error) {
-    console.error("Failed to delete item", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    console.error("Failed to change item activation", error);
+    return activationError(
+      "ITEM_ACTIVATION_FAILED",
+      "Could not change item activation. Try again.",
+      500
+    );
   }
 }
 
@@ -886,8 +965,9 @@ export const PUT = withActivityLogging(PUTHandler, {
   resourceType: "items",
   route: "/api/items/[id]",
 });
-export const DELETE = withActivityLogging(DELETEHandler, {
-  action: "delete",
+export const PATCH = withActivityLogging(PATCHHandler, {
+  action: "update",
   resourceType: "items",
   route: "/api/items/[id]",
+  captureRequestBody: false,
 });

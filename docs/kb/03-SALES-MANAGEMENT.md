@@ -841,22 +841,30 @@ Record delivery receipt with scanned quantities.
 
 Create invoice.
 
-**Permissions**: `create` on `invoices`
+**Permissions**: `create` on `sales_invoices`
+
+Creation and draft replacement use `save_sales_invoice_transaction`. The invoice, lines, totals,
+and commission integrity records commit together. Submitted lines must reference active items;
+inactive/unavailable selections return safe `409` codes `TRANSACTION_ITEM_INACTIVE` or
+`TRANSACTION_ITEM_UNAVAILABLE`, with no partial document. An existing inactive item remains visible
+on saved documents and in historical stock/report views. New quotation, sales-order, invoice,
+framing, and conversion selections apply the same active-item rule inside their database operation.
 
 **Request**:
 
 ```json
 {
-  "sales_order_id": "uuid", // Optional
-  "customer_id": "uuid",
-  "invoice_date": "2025-06-14",
-  "due_date": "2025-07-14",
-  "items": [
+  "customerId": "uuid",
+  "invoiceDate": "2026-12-08",
+  "dueDate": "2027-01-08",
+  "lineItems": [
     {
-      "item_id": "uuid",
+      "itemId": "uuid",
       "quantity": 50,
-      "unit_id": "uuid",
-      "unit_price": 10.0
+      "uomId": "uuid",
+      "unitPrice": 10.0,
+      "discount": 0,
+      "taxRate": 0
     }
   ]
 }

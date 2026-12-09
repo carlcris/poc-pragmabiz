@@ -1,3 +1,10 @@
+import { readTransactionEntryPayload } from "@/lib/server/transaction-entry-request";
+import {
+  knownTransactionEntryErrorResponse,
+  transactionEntryErrorResponse,
+  unexpectedTransactionEntryErrorResponse,
+} from "@/lib/server/transaction-entry-errors";
+import { recordTransactionEntryActivity } from "@/lib/server/transaction-entry-activity";
 import { fetchStockTransactionLocationPaths } from "@/lib/stock-transaction-location-paths";
 import {
   setActivityContextIfAvailable,
@@ -11,10 +18,6 @@ import { RESOURCES } from "@/constants/resources";
 import { stockMoveSchema } from "@/lib/validations/stock-move";
 import { mapStockMoveRpcError, stockMoveErrorResponse } from "./stock-move-errors";
 import type { StockMoveResponse } from "@/types/stock-move";
-import {
-  adjustItemLocation,
-  ensureWarehouseDefaultLocation,
-} from "@/services/inventory/locationService";
 
 type TransactionListItemRow = {
   id: string;
@@ -136,28 +139,6 @@ type TransactionListItemRow = {
           | null;
       }[]
     | null;
-};
-
-type StockTransactionBody = {
-  transactionType: "in" | "out" | "transfer";
-  transactionDate?: string;
-  warehouseId: string;
-  toWarehouseId?: string | null;
-  fromLocationId?: string | null;
-  toLocationId?: string | null;
-  referenceType?: string | null;
-  referenceId?: string | null;
-  notes?: string | null;
-  items: Array<{
-    itemId: string;
-    quantity: number | string;
-    unitCost?: number | string | null;
-    uomId?: string | null;
-    batchNo?: string | null;
-    serialNo?: string | null;
-    expiryDate?: string | null;
-    notes?: string | null;
-  }>;
 };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -449,8 +430,36 @@ async function POSTHandler(request: NextRequest) {
       return NextResponse.json(failure.body, { status: failure.status });
     }
     const { supabase, companyId, currentBusinessUnitId, userId } = context;
-    const body = (await request.json().catch(() => null)) as StockTransactionBody | null;
-    if (!body || typeof body !== "object") {
+    const body = await readTransactionEntryPayload(request, {
+      keys: [
+        "transactionType",
+        "transactionDate",
+        "warehouseId",
+        "toWarehouseId",
+        "fromLocationId",
+        "toLocationId",
+        "referenceType",
+        "referenceId",
+        "referenceCode",
+        "notes",
+        "items",
+      ],
+      lineKey: "items",
+      lineKeys: [
+        "itemId",
+        "quantity",
+        "unitCost",
+        "uomId",
+        "batchNo",
+        "serialNo",
+        "expiryDate",
+        "notes",
+        "batchSelection",
+      ],
+      requireLines: true,
+      rejectUnknownKeys: true,
+    });
+    if (body instanceof NextResponse) {
       const failure = stockMoveErrorResponse("STOCK_MOVE_DETAILS_INVALID");
       return NextResponse.json(failure.body, { status: failure.status });
     }
@@ -494,6 +503,8 @@ async function POSTHandler(request: NextRequest) {
           error,
           itemId: item.itemId,
         });
+        const knownFailure = knownTransactionEntryErrorResponse(error);
+        if (knownFailure) return knownFailure;
         const failure = mapStockMoveRpcError(error?.message ?? "");
         return NextResponse.json(failure.body, { status: failure.status });
       }
@@ -505,200 +516,27 @@ async function POSTHandler(request: NextRequest) {
       return NextResponse.json({ error: "Invalid stock transaction type" }, { status: 400 });
     }
 
-    // Validate required fields
-    if (!body.items || body.items.length === 0) {
-      return NextResponse.json(
-        { error: "Stock transaction must have at least one item" },
-        { status: 400 }
-      );
-    }
-
-    const defaultFromLocationId = await ensureWarehouseDefaultLocation({
-      supabase,
-      companyId,
-      warehouseId: body.warehouseId,
-      userId,
-    });
-
-    const defaultToLocationId = body.toWarehouseId
-      ? await ensureWarehouseDefaultLocation({
-          supabase,
-          companyId,
-          warehouseId: body.toWarehouseId,
-          userId,
+    if (body.toWarehouseId) return transactionEntryErrorResponse("TRANSACTION_ENTRY_INVALID");
+    const stockPayload = { ...body };
+    delete stockPayload.toWarehouseId;
+    stockPayload.items = Array.isArray(body.items)
+      ? body.items.map((line) => {
+          if (typeof line !== "object" || line === null || Array.isArray(line)) return line;
+          const item = { ...line };
+          delete item.batchSelection;
+          return item;
         })
-      : null;
-
-    const fromLocationId =
-      body.fromLocationId || (body.transactionType === "in" ? null : defaultFromLocationId);
-
-    const toLocationId =
-      body.toLocationId ||
-      (body.transactionType === "out" ? null : defaultToLocationId || defaultFromLocationId);
-
-    // Create stock transaction header
-    const { data: transaction, error: transactionError } = await supabase
-      .from("stock_transactions")
-      .insert({
-        company_id: companyId,
-        business_unit_id: currentBusinessUnitId,
-        transaction_type: body.transactionType,
-        transaction_date: body.transactionDate || new Date().toISOString().split("T")[0],
-        warehouse_id: body.warehouseId,
-        to_warehouse_id: body.toWarehouseId || null,
-        from_location_id: fromLocationId,
-        to_location_id: toLocationId,
-        reference_type: body.referenceType || null,
-        reference_id: body.referenceId || null,
-        status: "posted", // Manual transactions are posted immediately
-        notes: body.notes || null,
-        created_by: userId,
-        updated_by: userId,
-      })
-      .select("id, transaction_code")
-      .single();
-
-    if (transactionError) {
-      return NextResponse.json({ error: "Failed to create stock transaction" }, { status: 500 });
-    }
-
-    const itemIds = body.items.map((item) => item.itemId);
-    const { data: itemUoms } = await supabase.from("items").select("id, uom_id").in("id", itemIds);
-    const itemUomMap = new Map(
-      (itemUoms as Array<{ id: string; uom_id: string | null }> | null)?.map((row) => [
-        row.id,
-        row.uom_id,
-      ]) || []
-    );
-
-    const resolvedItems = body.items.map((item) => {
-      const quantity = Number(item.quantity);
-      const unitCost = item.unitCost ? parseFloat(String(item.unitCost)) : 0;
-      const uomId = item.uomId ?? itemUomMap.get(item.itemId) ?? null;
-
-      return {
-        itemId: item.itemId,
-        quantity,
-        unitCost,
-        totalCost: quantity * unitCost,
-        uomId,
-      };
+      : [];
+    const { data, error } = await supabase.rpc("create_stock_entry_transaction", {
+      p_company_id: companyId,
+      p_business_unit_id: currentBusinessUnitId,
+      p_user_id: userId,
+      p_payload: stockPayload,
     });
-
-    const postingDate = body.transactionDate || new Date().toISOString().split("T")[0];
-    const postingTime = new Date().toTimeString().split(" ")[0];
-
-    // Update stock and create transaction items
-    for (let i = 0; i < resolvedItems.length; i++) {
-      const item = resolvedItems[i];
-      const originalItem = body.items[i];
-
-      // Get current stock balance from item_warehouse (source of truth)
-      const { data: warehouseStock } = await supabase
-        .from("item_warehouse")
-        .select("current_stock, default_location_id")
-        .eq("item_id", item.itemId)
-        .eq("warehouse_id", body.warehouseId)
-        .single();
-
-      const currentBalance = warehouseStock ? parseFloat(String(warehouseStock.current_stock)) : 0;
-
-      if (!item.uomId) {
-        await supabase.from("stock_transactions").delete().eq("id", transaction.id);
-        return NextResponse.json(
-          { error: "Item UOM not found for stock transaction" },
-          { status: 400 }
-        );
-      }
-
-      // Calculate actual quantity change based on transaction type
-      let actualQty = item.quantity;
-      if (body.transactionType === "out") {
-        actualQty = -item.quantity;
-      }
-
-      const newBalance = currentBalance + actualQty;
-
-      // Validate sufficient stock for OUT transactions
-      if (newBalance < 0 && body.transactionType === "out") {
-        return NextResponse.json(
-          {
-            error: `Insufficient stock for item. Available: ${currentBalance}, Requested: ${item.quantity}`,
-          },
-          { status: 400 }
-        );
-      }
-
-      // Create stock transaction item
-      const { error: stockTxItemError } = await supabase.from("stock_transaction_items").insert({
-        company_id: companyId,
-        transaction_id: transaction.id,
-        item_id: item.itemId,
-        // Standard fields
-        quantity: item.quantity,
-        uom_id: item.uomId,
-        unit_cost: item.unitCost,
-        total_cost: item.totalCost,
-        // Audit fields
-        qty_before: currentBalance,
-        qty_after: newBalance,
-        valuation_rate: item.unitCost,
-        stock_value_before: currentBalance * item.unitCost,
-        stock_value_after: newBalance * item.unitCost,
-        posting_date: postingDate,
-        posting_time: postingTime,
-        // Additional fields from original item
-        batch_no: originalItem.batchNo || null,
-        serial_no: originalItem.serialNo || null,
-        expiry_date: originalItem.expiryDate || null,
-        notes: originalItem.notes || null,
-        created_by: userId,
-        updated_by: userId,
-      });
-
-      if (stockTxItemError) {
-        // Rollback: delete the transaction
-        await supabase.from("stock_transactions").delete().eq("id", transaction.id);
-        return NextResponse.json({ error: "Failed to create transaction item" }, { status: 500 });
-      }
-
-      await adjustItemLocation({
-        supabase,
-        companyId,
-        itemId: item.itemId,
-        warehouseId: body.warehouseId,
-        locationId: fromLocationId || warehouseStock?.default_location_id || null,
-        userId,
-        qtyOnHandDelta: actualQty,
-      });
-
-      // Update item_warehouse current_stock
-      const { error: warehouseUpdateError } = await supabase
-        .from("item_warehouse")
-        .update({
-          current_stock: newBalance,
-          updated_by: userId,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("item_id", item.itemId)
-        .eq("warehouse_id", body.warehouseId);
-
-      if (warehouseUpdateError) {
-        return NextResponse.json(
-          { error: "Failed to update warehouse inventory" },
-          { status: 500 }
-        );
-      }
-    }
-
-    return NextResponse.json(
-      {
-        id: transaction.id,
-        transactionCode: transaction.transaction_code,
-        message: "Stock transaction created successfully",
-      },
-      { status: 201 }
-    );
+    if (error || !data)
+      return unexpectedTransactionEntryErrorResponse("Failed to create stock entry", error);
+    recordTransactionEntryActivity(data);
+    return NextResponse.json(data, { status: 201 });
   } catch (error) {
     console.error("Error creating stock transaction", error);
     const failure = stockMoveErrorResponse("STOCK_MOVE_FAILED");
@@ -715,4 +553,5 @@ export const POST = withActivityLogging(POSTHandler, {
   action: "create",
   resourceType: "stock_transactions",
   route: "/api/stock-transactions",
+  captureRequestBody: false,
 });

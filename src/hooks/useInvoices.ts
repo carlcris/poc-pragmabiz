@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  keepPreviousData,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { invoicesApi } from "@/lib/api/invoices";
 import type {
   CreateInvoiceRequest,
@@ -9,6 +15,22 @@ import type {
 import { toast } from "sonner";
 
 const INVOICES_KEY = "invoices";
+
+const invalidateSavedDraftInvoice = (queryClient: QueryClient, invoiceId: string) =>
+  queryClient.invalidateQueries({
+    queryKey: [INVOICES_KEY],
+    predicate: ({ queryKey: [, scope, subresource] }) => {
+      if (typeof scope === "string") return scope === invoiceId && !subresource;
+      return (
+        !scope ||
+        (typeof scope === "object" &&
+          (!("status" in scope) ||
+            !scope.status ||
+            scope.status === "draft" ||
+            scope.status === "all"))
+      );
+    },
+  });
 
 type InvoiceMutationMessages = {
   success: string;
@@ -31,34 +53,30 @@ export function useInvoice(id: string) {
   });
 }
 
-export function useCreateInvoice(messages?: InvoiceMutationMessages) {
+export function useCreateInvoice() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: (data: CreateInvoiceRequest) => invoicesApi.createInvoice(data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [INVOICES_KEY] });
-      toast.success(messages?.success || "Invoice created successfully");
-    },
-    onError: (error: Error) => {
-      toast.error(error.message || messages?.error || "Failed to create invoice");
-    },
+    onSuccess: ({ id }, { primaryEmployeeId }) =>
+      Promise.all([
+        invalidateSavedDraftInvoice(queryClient, id),
+        primaryEmployeeId && queryClient.invalidateQueries({ queryKey: ["commission", "summary"] }),
+      ]),
   });
 }
 
-export function useUpdateInvoice(messages?: InvoiceMutationMessages) {
+export function useUpdateInvoice() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: UpdateInvoiceRequest }) =>
       invoicesApi.updateInvoice(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [INVOICES_KEY] });
-      toast.success(messages?.success || "Invoice updated successfully");
-    },
-    onError: (error: Error) => {
-      toast.error(error.message || messages?.error || "Failed to update invoice");
-    },
+    onSuccess: (_, { id }) =>
+      Promise.all([
+        invalidateSavedDraftInvoice(queryClient, id),
+        queryClient.invalidateQueries({ queryKey: ["commission", "summary"] }),
+      ]),
   });
 }
 

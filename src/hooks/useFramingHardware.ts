@@ -34,7 +34,7 @@ export type FramingHardwareCatalogue = {
  * customer would be charged for hardware that never appears on their invoice.
  */
 export function useFramingHardware(): FramingHardwareCatalogue {
-  const { data, isLoading } = useItems({ search: "FIT-", limit: 20 });
+  const { data, isLoading } = useItems({ search: "FIT-", limit: 20, isActive: true });
 
   return useMemo(() => {
     const items = data?.data ?? [];

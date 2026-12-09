@@ -187,6 +187,7 @@ export function TemplateAdditionalOutputDialog({
               onSearchValueChange={setSearch}
               options={options}
               selectedOption={selectedItem}
+              includeSelectedOptionInList={false}
               getOptionValue={(item) => item.id}
               getOptionLabel={(item) => `${item.item_code} - ${item.item_name}`}
               getOptionSearchValue={(item) => `${item.item_code} ${item.item_name}`}

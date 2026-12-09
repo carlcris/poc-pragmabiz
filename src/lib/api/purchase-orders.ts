@@ -4,6 +4,7 @@ import type {
   UpdatePurchaseOrderRequest,
   PurchaseOrderFilters,
   PurchaseOrdersResponse,
+  SavePurchaseOrderResponse,
 } from "@/types/purchase-order";
 
 const API_BASE = "/api/purchase-orders";
@@ -30,26 +31,36 @@ export const purchaseOrdersApi = {
     return response.json();
   },
 
-  createPurchaseOrder: async (data: CreatePurchaseOrderRequest): Promise<PurchaseOrder> => {
+  createPurchaseOrder: async (
+    data: CreatePurchaseOrderRequest
+  ): Promise<SavePurchaseOrderResponse> => {
     const response = await fetch(API_BASE, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    if (!response.ok) throw new Error("Failed to create purchase order");
+    if (!response.ok) {
+      throw new Error("Failed to create purchase order", {
+        cause: await response.json().catch(() => null),
+      });
+    }
     return response.json();
   },
 
   updatePurchaseOrder: async (
     id: string,
     data: UpdatePurchaseOrderRequest
-  ): Promise<PurchaseOrder> => {
+  ): Promise<SavePurchaseOrderResponse> => {
     const response = await fetch(`${API_BASE}/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    if (!response.ok) throw new Error("Failed to update purchase order");
+    if (!response.ok) {
+      throw new Error("Failed to update purchase order", {
+        cause: await response.json().catch(() => null),
+      });
+    }
     return response.json();
   },
 

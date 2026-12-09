@@ -142,21 +142,18 @@ export function DocumentLineEntry<TBatch = never>({
   const isSearchingItems = debouncedItemSearch.length > 0;
 
   const { data: preloadItemsData, isLoading: isPreloadingItems } = useItems({
+    isActive: true,
     limit: 5,
     enabled: !isSearchingItems,
   });
   const { data: searchedItemsData, isLoading: isSearchingItemsLoading } = useItems({
     search: debouncedItemSearch,
+    isActive: true,
     limit: 5,
     enabled: isSearchingItems,
   });
-  const itemOptions = useMemo<DocumentItemOption[]>(
-    () =>
-      ((isSearchingItems ? searchedItemsData?.data : preloadItemsData?.data) ?? []).filter(
-        (item) => item.isActive
-      ),
-    [isSearchingItems, preloadItemsData?.data, searchedItemsData?.data]
-  );
+  const itemOptions: DocumentItemOption[] =
+    (isSearchingItems ? searchedItemsData?.data : preloadItemsData?.data) ?? [];
 
   const { data: selectedItemResponse } = useItem(selectedItem?.id ?? "");
   const selectedItemDetail =
@@ -337,6 +334,7 @@ export function DocumentLineEntry<TBatch = never>({
             onSearchValueChange={setItemSearch}
             options={itemOptions}
             selectedOption={selectedItem}
+            includeSelectedOptionInList={false}
             getOptionValue={(item) => item.id}
             getOptionLabel={(item) => `${item.code} · ${item.name}`}
             getOptionSearchValue={(item) => `${item.code} ${item.name}`}

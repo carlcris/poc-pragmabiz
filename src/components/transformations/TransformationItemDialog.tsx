@@ -64,6 +64,7 @@ export function TransformationItemDialog({
   const debouncedItemSearch = useDebouncedValue(itemSearch.trim());
   const { data: itemsData, isLoading: isLoadingItems } = useItems({
     search: debouncedItemSearch || undefined,
+    isActive: true,
     limit: 5,
   });
   const items = itemsData?.data || [];
@@ -157,6 +158,7 @@ export function TransformationItemDialog({
                       onSearchValueChange={setItemSearch}
                       options={items}
                       selectedOption={selectedItem}
+                      includeSelectedOptionInList={false}
                       getOptionValue={(entry) => entry.id}
                       getOptionLabel={(entry) => `${entry.code} - ${entry.name}`}
                       getOptionSearchValue={(entry) => `${entry.code} ${entry.name}`}

@@ -9,6 +9,7 @@ export interface ItemsStockFilters {
   supplierId?: string;
   status?: "all" | "normal" | "low_stock" | "out_of_stock" | "overstock" | "discontinued";
   itemType?: string;
+  isActive?: boolean;
   includeStats?: boolean;
   page?: number;
   limit?: number;
@@ -48,6 +49,7 @@ export function useItemsStock(filters?: ItemsStockFilters, options: UseItemsStoc
       if (filters?.supplierId) params.append("supplierId", filters.supplierId);
       if (filters?.status && filters.status !== "all") params.append("status", filters.status);
       if (filters?.itemType) params.append("itemType", filters.itemType);
+      if (filters?.isActive !== undefined) params.append("isActive", String(filters.isActive));
       if (filters?.includeStats) params.append("includeStats", "true");
       if (filters?.page) params.append("page", filters.page.toString());
       if (filters?.limit) params.append("limit", filters.limit.toString());

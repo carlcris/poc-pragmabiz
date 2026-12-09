@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useBusinessUnitStore } from "@/stores/businessUnitStore";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -64,6 +65,7 @@ export function MoveStockDialog({
   onOpenChange,
 }: MoveStockDialogProps) {
   const t = useTranslations("itemLocationsTab");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const moveStock = useMoveStock();
   const [sourceWarehouseId, setSourceWarehouseId] = useState(initialSource?.warehouseId ?? "");
   const [destinationWarehouseId, setDestinationWarehouseId] = useState("");
@@ -207,6 +209,8 @@ export function MoveStockDialog({
   };
 
   const errorMessage = () => {
+    const entryError = getTransactionEntryErrorMessage(moveStock.error, tEntryErrors);
+    if (entryError) return entryError;
     switch (errorCode) {
       case "STOCK_MOVE_UNAUTHORIZED":
         return t("moveUnauthorized");

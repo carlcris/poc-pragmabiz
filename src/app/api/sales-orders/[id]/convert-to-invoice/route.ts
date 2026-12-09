@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { z } from "zod";
 import { NextRequest, NextResponse } from "next/server";
 import { RESOURCES } from "@/constants/resources";
@@ -138,6 +139,8 @@ async function POSTHandler(request: NextRequest, { params }: { params: Promise<{
       p_warehouse_id: validation.data.warehouseId,
       p_location_id: validation.data.locationId ?? null,
     });
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(error);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (error) {
       console.error("Failed to convert sales order to invoice", {

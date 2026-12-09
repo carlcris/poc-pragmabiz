@@ -5,6 +5,7 @@ import { getDeliveryNoteReceiveErrorMessage } from "@/lib/delivery-notes/receive
 import { useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { toast } from "sonner";
 import {
   AlertCircle,
@@ -190,6 +191,7 @@ type ReceivingLine = {
 export default function TabletDeliveryNoteReceivingPage() {
   const t = useTranslations("deliveryNotesPage");
   const tReceive = useTranslations("deliveryNoteDetailPage");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const params = useParams();
   const router = useRouter();
   const deliveryNoteId = params.id as string;
@@ -341,7 +343,10 @@ export default function TabletDeliveryNoteReceivingPage() {
         toast.success("Item received");
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to record receiving scan");
+      toast.error(
+        getTransactionEntryErrorMessage(err, tEntryErrors) ??
+          (err instanceof Error ? err.message : tReceive("recordScanFailed"))
+      );
     }
   };
 
@@ -416,7 +421,9 @@ export default function TabletDeliveryNoteReceivingPage() {
       setExceptionReviewError({
         deliveryNoteId,
         exceptionId,
-        message: getDeliveryNoteReceiveErrorMessage(error, tReceive, "acceptUnexpectedItemFailed"),
+        message:
+          getTransactionEntryErrorMessage(error, tEntryErrors) ??
+          getDeliveryNoteReceiveErrorMessage(error, tReceive, "acceptUnexpectedItemFailed"),
       });
     }
   };

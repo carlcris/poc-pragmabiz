@@ -5,6 +5,8 @@ import type {
   CreateItemRequest,
   CreateItemResponse,
   UpdateItemRequest,
+  UpdateItemActivationRequest,
+  ItemActivationResponse,
   ItemFilters,
   UpsertItemCustomFieldRequest,
   ItemCustomFieldsResponse,
@@ -70,6 +72,13 @@ export const itemsApi = {
     return apiClient.put<ItemResponse>(`/api/items/${id}`, data);
   },
 
+  setItemActivation: async (
+    id: string,
+    data: UpdateItemActivationRequest
+  ): Promise<ItemActivationResponse> => {
+    return apiClient.patch<ItemActivationResponse>(`/api/items/${id}`, data);
+  },
+
   upsertItemCustomField: async (
     id: string,
     data: UpsertItemCustomFieldRequest
@@ -77,16 +86,9 @@ export const itemsApi = {
     return apiClient.put<ItemCustomFieldsResponse>(`/api/items/${id}/custom-fields`, data);
   },
 
-  deleteItemCustomField: async (
-    id: string,
-    key: string
-  ): Promise<ItemCustomFieldsResponse> => {
+  deleteItemCustomField: async (id: string, key: string): Promise<ItemCustomFieldsResponse> => {
     return apiClient.delete<ItemCustomFieldsResponse>(
       `/api/items/${id}/custom-fields?key=${encodeURIComponent(key)}`
     );
-  },
-
-  deleteItem: async (id: string): Promise<{ message: string }> => {
-    return apiClient.delete<{ message: string }>(`/api/items/${id}`);
   },
 };

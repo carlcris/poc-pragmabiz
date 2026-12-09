@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
@@ -380,6 +381,8 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
       p_notes: body.notes ?? null,
       p_items: rpcItems,
     });
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(updateError);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (updateError) {
       console.error("Error updating load list:", updateError);

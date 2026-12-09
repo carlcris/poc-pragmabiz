@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAnyPermission } from "@/lib/auth";
@@ -36,6 +37,8 @@ async function POSTHandler(_request: NextRequest, { params }: { params: Promise<
         p_frame_job_order_id: jobOrderId,
       }
     );
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(error);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     const rows = Array.isArray(data) ? (data as PushToProductionResult[]) : [];
     const result = rows[0];

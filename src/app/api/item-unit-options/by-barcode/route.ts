@@ -72,11 +72,15 @@ async function GETHandler(request: NextRequest) {
       )
       .eq("company_id", companyId)
       .eq("barcode", barcode)
+      .eq("is_active", true)
+      .eq("items.is_active", true)
+      .is("items.deleted_at", null)
       .is("deleted_at", null)
       .maybeSingle();
 
     if (unitOptionError) {
-      return NextResponse.json({ error: unitOptionError.message }, { status: 500 });
+      console.error("Failed to resolve transaction item barcode", unitOptionError);
+      return NextResponse.json({ error: "Failed to look up barcode" }, { status: 500 });
     }
 
     if (!unitOption) {
@@ -113,8 +117,8 @@ async function GETHandler(request: NextRequest) {
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Failed to resolve transaction item barcode", error);
+    return NextResponse.json({ error: "Failed to look up barcode" }, { status: 500 });
   }
 }
 

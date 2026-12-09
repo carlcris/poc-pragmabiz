@@ -1,5 +1,6 @@
 "use client";
 
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
@@ -257,6 +258,7 @@ export function TransformationOrderCreateForm() {
   const locale = useLocale();
   const t = useTranslations("transformation");
   const tCommon = useTranslations("common");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
 
   const createOrder = useCreateTransformationOrder();
 
@@ -453,7 +455,9 @@ export function TransformationOrderCreateForm() {
         TRANSFORMATION_TEMPLATE_ITEM_UNAVAILABLE: t("createOrderTemplateItemUnavailable"),
       };
       setErrors({
-        root: errorCode ? errorMessages[errorCode] : t("failedCreateTransformationOrder"),
+        root:
+          getTransactionEntryErrorMessage(error, tEntryErrors) ??
+          (errorCode ? errorMessages[errorCode] : t("failedCreateTransformationOrder")),
       });
     }
   };

@@ -8,8 +8,6 @@ import {
   Plus,
   Search,
   Pencil,
-  Trash2,
-  MoreVertical,
   Filter,
   Download,
   Package,
@@ -18,7 +16,7 @@ import {
   TrendingUp,
   type LucideIcon,
 } from "lucide-react";
-import { useDeleteItem, useItemsStats, type ItemsWithStockResponse } from "@/hooks/useItems";
+import { useSetItemActivation, useItemsStats, type ItemsWithStockResponse } from "@/hooks/useItems";
 import { useInventoryItems } from "@/hooks/useInventoryItems";
 import { ItemCategorySelect } from "@/components/items/ItemCategorySelect";
 import type { ItemInventoryRow } from "@/types/item-inventory";
@@ -27,6 +25,15 @@ import { useBusinessUnitStore } from "@/stores/businessUnitStore";
 import { useAuthStore } from "@/stores/authStore";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -54,8 +61,9 @@ import { DataTablePagination } from "@/components/shared/DataTablePagination";
 import { MetricCard } from "@/components/shared/MetricCard";
 import { WarehouseSelect } from "@/components/warehouses/WarehouseSelect";
 import { ProtectedRoute } from "@/components/permissions/ProtectedRoute";
-import { EditGuard, DeleteGuard } from "@/components/permissions/PermissionGuard";
+import { EditGuard } from "@/components/permissions/PermissionGuard";
 import { ItemImage } from "@/components/items/ItemImage";
+import { InventoryItemActionsMenu } from "@/components/items/InventoryItemActionsMenu";
 import {
   InventoryItemMobileList,
   InventoryItemMobileListSkeleton,
@@ -71,6 +79,7 @@ import {
   type OpenItemQuantityComposition,
 } from "@/components/items/ItemQuantityCompositionTrigger";
 import { createInventoryPreviewQuantityFormatter } from "@/lib/items/inventory-preview-quantity";
+import { getItemActivationErrorMessage } from "@/lib/items/item-activation-errors";
 import {
   buildItemMasterExportRows,
   createItemMasterCsvBlob,
@@ -81,10 +90,6 @@ import { RESOURCES } from "@/constants/resources";
 import type { ItemWithStock } from "@/app/api/items/route";
 import type { ItemQuantityType } from "@/types/item-quantity-composition";
 
-const ConfirmDialog = dynamic(
-  () => import("@/components/shared/ConfirmDialog").then((mod) => mod.ConfirmDialog),
-  { ssr: false }
-);
 const ItemStockInTransitDialog = dynamic(
   () =>
     import("@/components/items/ItemStockInTransitDialog").then(
@@ -97,6 +102,12 @@ const ItemStockInTransitDialog = dynamic(
 const ITEMS_TABLE_CONTAINER_CLASS_NAME = "min-w-[1240px] overflow-visible";
 
 type ItemExportFormat = "csv" | "xlsx" | "pdf";
+type ItemActivationSelection = {
+  id: string;
+  name: string;
+  isActive: boolean;
+  trigger: HTMLButtonElement | null;
+};
 type QuantityCompositionSelection = {
   itemId: string;
   itemName: string;
@@ -129,8 +140,9 @@ function ItemsPageContent() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [warehouseFilter, setWarehouseFilter] = useState("");
   const [exportingFormat, setExportingFormat] = useState<ItemExportFormat | null>(null);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [itemToDelete, setItemToDelete] = useState<ItemInventoryRow | null>(null);
+  const [activationSelection, setActivationSelection] = useState<ItemActivationSelection | null>(
+    null
+  );
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
   const [quantityComposition, setQuantityComposition] =
     useState<QuantityCompositionSelection | null>(null);
@@ -144,7 +156,7 @@ function ItemsPageContent() {
   const isTableLayout = tableLayoutMatch === true;
 
   const { formatCurrency } = useCurrency();
-  const deleteItem = useDeleteItem();
+  const itemActivation = useSetItemActivation();
   const companyId = useAuthStore((state) => state.user?.companyId);
   const currentBusinessUnit = useBusinessUnitStore((state) => state.currentBusinessUnit);
   const hasBusinessUnitHydrated = useBusinessUnitStore((state) => state.hasHydrated);
@@ -203,11 +215,20 @@ function ItemsPageContent() {
     setPage(1);
     setQuantityComposition(null);
     setStockInTransit(null);
+    setActivationSelection(null);
   }, [currentBusinessUnit?.id]);
 
   const isInitialLoading = isLoading || !areItemQueriesEnabled;
   const items = data?.data || [];
   const pagination = data?.pagination;
+
+  useEffect(() => {
+    if (!isFetching && pagination?.page === page) {
+      const lastPage = Math.max(1, pagination.totalPages);
+      if (page > lastPage) setPage(lastPage);
+    }
+  }, [isFetching, page, pagination]);
+
   const statistics = statsData?.statistics;
   const hasStatsError = Boolean(statsError);
   const isStatsPending = isStatsLoading && !statsData;
@@ -268,13 +289,13 @@ function ItemsPageContent() {
     },
   ].filter((stat): stat is StatsCardConfig => Boolean(stat));
 
-  const getStatusBadge = (status?: ItemWithStock["status"]) => {
-    const variants: Record<ItemWithStock["status"], { label: string; className: string }> = {
+  const renderItemStatus = (status?: ItemInventoryRow["status"]) => {
+    const variants: Record<ItemInventoryRow["status"], { label: string; className: string }> = {
       normal: { label: t("normal"), className: "text-emerald-700" },
       low_stock: { label: t("lowStock"), className: "text-amber-700" },
       out_of_stock: { label: t("outOfStock"), className: "text-red-700" },
       overstock: { label: t("overstock"), className: "text-blue-700" },
-      discontinued: { label: t("discontinued"), className: "text-slate-500" },
+      discontinued: { label: t("inactive"), className: "text-slate-500" },
     };
 
     const config = status ? variants[status] : undefined;
@@ -358,20 +379,26 @@ function ItemsPageContent() {
     router.push(`/inventory/items/${item.id}/edit`);
   };
 
-  const handleDeleteItem = (item: ItemInventoryRow) => {
-    setItemToDelete(item);
-    setDeleteDialogOpen(true);
+  const openActivationDialog = (item: ItemInventoryRow, trigger: HTMLButtonElement | null) => {
+    itemActivation.reset();
+    setActivationSelection({
+      id: item.id,
+      name: item.name,
+      isActive: item.status === "discontinued",
+      trigger,
+    });
   };
 
-  const confirmDelete = async () => {
-    if (!itemToDelete) return;
+  const confirmActivation = async () => {
+    if (!activationSelection || itemActivation.isPending) return;
 
     try {
-      await deleteItem.mutateAsync(itemToDelete.id);
-      toast.success(t("deleteSuccess"));
-      setItemToDelete(null);
+      const { id, isActive } = activationSelection;
+      await itemActivation.mutateAsync({ id, isActive });
+      toast.success(t(isActive ? "activateSuccess" : "deactivateSuccess"));
+      setActivationSelection(null);
     } catch {
-      toast.error(t("deleteError"));
+      // The mutation state keeps errors visible in the dialog for retry.
     }
   };
 
@@ -409,7 +436,7 @@ function ItemsPageContent() {
       low_stock: t("lowStock"),
       out_of_stock: t("outOfStock"),
       overstock: t("overstock"),
-      discontinued: t("discontinued"),
+      discontinued: t("inactive"),
     };
     return statusLabels[status] ?? t("unknown");
   };
@@ -546,7 +573,7 @@ function ItemsPageContent() {
         <SelectItem value="low_stock">{t("lowStock")}</SelectItem>
         <SelectItem value="out_of_stock">{t("outOfStock")}</SelectItem>
         <SelectItem value="overstock">{t("overstock")}</SelectItem>
-        <SelectItem value="discontinued">{t("discontinued")}</SelectItem>
+        <SelectItem value="discontinued">{t("inactive")}</SelectItem>
       </SelectContent>
     </Select>
   );
@@ -827,19 +854,19 @@ function ItemsPageContent() {
             </div>
           ) : items.length === 0 ? (
             <div className="flex h-[200px] items-center justify-center text-muted-foreground md:h-full">
-              {t("empty")}
+              {t(search || activeFilterCount ? "filteredEmpty" : "empty")}
             </div>
           ) : !isTableLayout ? (
             <InventoryItemMobileList
               items={items}
-              renderStatus={getStatusBadge}
+              renderStatus={renderItemStatus}
               formatPreviewQuantity={formatPreviewQuantity}
               formatTransitQuantity={formatTransitQuantity}
               onEditItem={handleEditItem}
-              onDeleteItem={handleDeleteItem}
+              onChangeActivation={openActivationDialog}
               onOpenQuantityComposition={openQuantityComposition}
               onOpenStockInTransit={openStockInTransit}
-              isDeletePending={deleteItem.isPending}
+              isActivationPending={itemActivation.isPending}
             />
           ) : (
             <div className="h-full overflow-auto overscroll-contain rounded-md border">
@@ -945,7 +972,7 @@ function ItemsPageContent() {
                           );
                         })()}
                       </TableCell>
-                      <TableCell>{getStatusBadge(item.status)}</TableCell>
+                      <TableCell>{renderItemStatus(item.status)}</TableCell>
                       <TableCell className="text-right">
                         <div
                           className="flex justify-end gap-2"
@@ -963,30 +990,11 @@ function ItemsPageContent() {
                               <span>{tCommon("edit")}</span>
                             </Button>
                           </EditGuard>
-                          <DeleteGuard resource={RESOURCES.ITEMS}>
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="h-8 w-8 p-0"
-                                  aria-label={t("moreActions")}
-                                >
-                                  <MoreVertical className="h-4 w-4" />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                <DropdownMenuItem
-                                  onClick={() => handleDeleteItem(item)}
-                                  disabled={deleteItem.isPending}
-                                  className="text-destructive focus:text-destructive"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                  <span>{tCommon("delete")}</span>
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </DeleteGuard>
+                          <InventoryItemActionsMenu
+                            item={item}
+                            onChangeActivation={openActivationDialog}
+                            isActivationPending={itemActivation.isPending}
+                          />
                         </div>
                       </TableCell>
                     </TableRow>
@@ -1034,22 +1042,47 @@ function ItemsPageContent() {
           }}
         />
       )}
-      {deleteDialogOpen && (
-        <ConfirmDialog
-          open={deleteDialogOpen}
-          onOpenChange={setDeleteDialogOpen}
-          onConfirm={confirmDelete}
-          title={t("deleteTitle")}
-          description={
-            itemToDelete
-              ? t("deleteDescriptionWithName", { name: itemToDelete.name })
-              : t("deleteDescription")
+      {activationSelection && (
+        <AlertDialog
+          open
+          onOpenChange={(open) =>
+            !open && !itemActivation.isPending && setActivationSelection(null)
           }
-          confirmText={tCommon("delete")}
-          cancelText={tCommon("cancel")}
-          variant="destructive"
-          isLoading={deleteItem.isPending}
-        />
+        >
+          <AlertDialogContent
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              if (activationSelection.trigger?.isConnected) activationSelection.trigger.focus();
+              else searchInputRef.current?.focus();
+            }}
+          >
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {t(activationSelection.isActive ? "activateTitle" : "deactivateTitle")}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {t(activationSelection.isActive ? "activateDescription" : "deactivateDescription", {
+                  name: activationSelection.name,
+                })}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            {itemActivation.isError && (
+              <p role="alert" className="text-sm text-destructive">
+                {getItemActivationErrorMessage(itemActivation.error, t)}
+              </p>
+            )}
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={itemActivation.isPending}>
+                {tCommon("cancel")}
+              </AlertDialogCancel>
+              <Button onClick={confirmActivation} disabled={itemActivation.isPending}>
+                {itemActivation.isPending
+                  ? t("savingActivation")
+                  : tCommon(activationSelection.isActive ? "activate" : "deactivate")}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
     </div>
   );

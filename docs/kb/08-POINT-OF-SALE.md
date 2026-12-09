@@ -225,60 +225,68 @@ Create POS transaction.
 
 **Permissions**: `create` on `pos_transactions`
 
+`checkout_pos_transaction` owns the checkout transaction. Selected items are locked and checked
+as active before customer, sale, payment, inventory, invoice, or accounting writes. A stale inactive
+selection returns `409` / `TRANSACTION_ITEM_INACTIVE`; an unavailable selection returns
+`TRANSACTION_ITEM_UNAVAILABLE`. Required checkout writes roll back together on failure. Item
+deactivation preserves earlier POS receipts, stock history, and saved item labels.
+
 **Request**:
 ```json
 {
-  "pos_station_id": "uuid",
-  "customer_id": "uuid",  // Optional
-  "transaction_date": "2025-06-14T14:30:00Z",
+  "warehouseId": "uuid",
   "items": [
     {
-      "item_id": "uuid",
+      "itemId": "uuid",
+      "itemCode": "ITEM001",
+      "itemName": "Example item",
       "quantity": 2,
-      "unit_id": "uuid",
-      "unit_price": 10.50,
-      "discount_percent": 0
-    },
-    {
-      "item_id": "uuid",
-      "quantity": 1,
-      "unit_id": "uuid",
-      "unit_price": 15.00,
-      "discount_percent": 10
+      "unitPrice": 56,
+      "discount": 0
     }
   ],
-  "discount_amount": 0,
-  "tax_rate": 9.0,
-  "payment_method": "cash",
-  "cash_received": 40.00,
-  "notes": "Customer paid exact change"
+  "payments": [{ "method": "cash", "amount": 120 }],
+  "notes": "Cash sale"
 }
 ```
 
 **Effect** (all in atomic transaction):
 1. Creates transaction record
 2. **Reduces inventory** for all items
-3. Creates stock transactions (type: 'pos_sale')
+3. Creates an outbound stock transaction linked to the POS transaction
 4. Updates warehouse stock levels
 5. **Posts GL entries**:
    ```
-   DR  Cash                     $39.24
-     CR  Sales Revenue                $36.00
-     CR  Sales Tax Payable            $3.24
+   DR  Cash                    $112.00
+     CR  Sales Revenue               $100.00
+     CR  Sales Tax Payable           $12.00
 
-   DR  Cost of Goods Sold      $24.00
-     CR  Inventory                    $24.00
+   DR  Cost of Goods Sold      $60.00
+     CR  Inventory                    $60.00
    ```
-6. Generates receipt
+
+6. Returns the completed transaction and invoice/payment references for receipt rendering
 
 **Response**:
 ```json
 {
-  "id": "uuid",
-  "transaction_number": "POS-2025-001",
-  "total_amount": 39.24,
-  "change_given": 0.76,
-  "receipt_url": "https://...receipt.pdf"
+  "data": {
+    "id": "uuid",
+    "transactionNumber": "POS-generated-code",
+    "totalAmount": 112,
+    "amountPaid": 120,
+    "changeAmount": 8,
+    "status": "completed"
+  },
+  "integrations": {
+    "stockTransactionId": "uuid",
+    "saleJournalEntryId": "uuid",
+    "cogsJournalEntryId": "uuid",
+    "salesInvoiceId": "uuid",
+    "salesInvoiceNumber": "invoice-generated-code",
+    "invoicePaymentIds": ["uuid"],
+    "invoicePaymentCodes": ["payment-generated-code"]
+  }
 }
 ```
 
@@ -423,141 +431,20 @@ Update POS station configuration.
 
 ## Services
 
-### POS Posting Service
+### Atomic checkout
 
-```typescript
-// Location: src/services/accounting/posPosting.ts
+`POST /api/pos/transactions` calls `checkout_pos_transaction` once. The database owns
+active-item selection locks, customer resolution, sale lines and payments, outbound stock,
+the paid invoice and invoice payments, and sale/COGS journals. A required-write failure rolls
+back the complete checkout. The API validates the bounded payload and authenticated scope,
+then returns the established transaction and integration response.
 
-class POSPostingService {
-  /**
-   * Post POS transaction to accounting
-   *
-   * DR  Cash                Total Amount
-   *   CR  Sales Revenue          Subtotal - Discount
-   *   CR  Sales Tax Payable      Tax Amount
-   *
-   * DR  COGS                Total Cost
-   *   CR  Inventory              Total Cost
-   */
-  async postPOSTransaction(transactionId: string): Promise<void> {
-    const transaction = await getPOSTransaction(transactionId)
+`create_stock_entry_transaction` applies scoped stock, batch, location, and ledger changes
+inside the same transaction. Its POS linkage is restricted to the authoritative checkout.
+Generated transaction, invoice, payment, and journal codes remain database-owned.
 
-    // Calculate total COGS
-    const totalCOGS = transaction.items.reduce((sum, item) => {
-      return sum + (item.quantity * item.average_cost)
-    }, 0)
-
-    const journalEntry = {
-      entry_date: transaction.transaction_date,
-      description: `POS transaction ${transaction.transaction_number}`,
-      source: 'pos',
-      source_id: transactionId,
-      lines: [
-        // Revenue recognition
-        {
-          account_id: CASH_ACCOUNT_ID,
-          description: 'POS cash sale',
-          debit: transaction.total_amount,
-          credit: 0
-        },
-        {
-          account_id: SALES_REVENUE_ACCOUNT_ID,
-          description: 'Sales revenue',
-          debit: 0,
-          credit: transaction.subtotal - transaction.discount_amount
-        },
-        {
-          account_id: SALES_TAX_PAYABLE_ACCOUNT_ID,
-          description: 'Sales tax collected',
-          debit: 0,
-          credit: transaction.tax_amount
-        },
-        // COGS recognition
-        {
-          account_id: COGS_ACCOUNT_ID,
-          description: 'Cost of goods sold',
-          debit: totalCOGS,
-          credit: 0
-        },
-        {
-          account_id: INVENTORY_ACCOUNT_ID,
-          description: 'Reduce inventory',
-          debit: 0,
-          credit: totalCOGS
-        }
-      ]
-    }
-
-    await createAndPostJournalEntry(journalEntry)
-  }
-
-  /**
-   * Reverse POS transaction (void)
-   */
-  async reversePOSTransaction(transactionId: string): Promise<void> {
-    // Create reversing journal entry with opposite DR/CR
-  }
-}
-```
-
-### POS Stock Service
-
-```typescript
-// Location: src/services/pos/posStockService.ts
-
-class POSStockService {
-  /**
-   * Reduce inventory for POS transaction (atomic)
-   */
-  async reduceStock(transactionId: string): Promise<void> {
-    const transaction = await getPOSTransaction(transactionId)
-
-    for (const item of transaction.items) {
-      // Convert to base unit
-      const baseQuantity = convertToBaseUnit(item.quantity, item.unit_id)
-
-      // Validate stock available
-      const available = await getAvailableStock(
-        item.item_id,
-        transaction.pos_station.warehouse_id
-      )
-
-      if (available < baseQuantity) {
-        throw new InsufficientStockError(
-          `Insufficient stock for ${item.item.name}. Available: ${available}, Required: ${baseQuantity}`
-        )
-      }
-
-      // Create stock transaction
-      await createStockTransaction({
-        item_id: item.item_id,
-        warehouse_id: transaction.pos_station.warehouse_id,
-        quantity: -baseQuantity,  // Negative = out
-        transaction_type: 'pos_sale',
-        reference_type: 'pos_transaction',
-        reference_id: transactionId,
-        cost: item.average_cost,
-        transaction_date: transaction.transaction_date
-      })
-
-      // Update warehouse stock
-      await updateWarehouseStock(
-        item.item_id,
-        transaction.pos_station.warehouse_id,
-        -baseQuantity
-      )
-    }
-  }
-
-  /**
-   * Restore inventory (void transaction)
-   */
-  async restoreStock(transactionId: string): Promise<void> {
-    // Reverse all stock transactions
-    // Add quantities back to warehouse
-  }
-}
-```
+Voiding remains the separate `void_pos_transaction` operation, using the saved transaction
+references; historical transactions and stock remain readable when an item is inactive.
 
 ## Workflows
 
@@ -697,7 +584,8 @@ Total tax collected for remittance.
 ### Issue: Inventory not updating after POS sale
 **Symptoms**: Stock levels don't decrease
 **Solution**:
-1. Check POS stock service is being called
+
+1. Check `checkout_pos_transaction` completed successfully
 2. Verify warehouse assigned to POS station
 3. Check stock transaction created
 4. Review error logs for failures
@@ -705,7 +593,8 @@ Total tax collected for remittance.
 ### Issue: GL entries not posting
 **Symptoms**: POS sales don't show in accounting
 **Solution**:
-1. Verify POS posting service configured
+
+1. Check the checkout error and required accounting setup
 2. Check account mappings (Cash, Revenue, Tax, COGS, Inventory)
 3. Review journal entry validation errors
 4. Check accounting integration enabled

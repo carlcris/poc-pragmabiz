@@ -560,7 +560,7 @@ export const fetchQuotationById = async (
     .from("sales_quotations")
     .select(
       `
-      *,
+      id, company_id, quotation_code, customer_id, quotation_date, valid_until, date_received, due_date, items_received, payment_terms, status, accepted_by_name, accepted_channel, accepted_at, frame_job_order_id, draft_invoice_id, subtotal, discount_amount, tax_amount, total_amount, terms_conditions, notes, created_by, created_at, updated_at,
       customers:customer_id (
         id,
         customer_name,
@@ -585,7 +585,7 @@ export const fetchQuotationById = async (
     .from("sales_quotation_items")
     .select(
       `
-      *,
+      id, quotation_id, item_id, item_description, quantity, fulfilled_qty, uom_id, pricing_tier, pricing_tier_name, rate, discount_percent, discount_amount, tax_percent, tax_amount, line_total, sort_order,
       items (
         id,
         item_code,

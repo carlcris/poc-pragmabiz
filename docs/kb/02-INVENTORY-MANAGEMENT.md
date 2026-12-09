@@ -126,13 +126,34 @@ specific warehouse filter includes only putaway tasks already assigned to that w
 **Phone layout**:
 Below 768px the Item Master list shows one stacked row per item instead of the table, keeping every
 column: name, Chinese name, code, category, and status, with On Hand, Allocated, Putaway Qty,
-In Transit, and Available beneath. Tapping a row opens the item; **Edit** and **Delete** are in the row's **More**
-menu and keep their permission checks. Search stays visible beside a **Filters** button whose
+In Transit, and Available beneath. Tapping a row opens the item; **Edit** and **Activate** or
+**Deactivate** are in the row's **More** menu and require Items edit permission. Search stays visible beside a **Filters** button whose
 panel holds the category, warehouse, and status filters, an active-filter count, and **Clear All**.
 The pager scrolls with the list and uses labelled Previous and Next buttons; this pager applies to
 every list that uses the shared pagination bar. From 768px the table keeps a minimum height of
 about four rows, so short screens scroll the page instead of hiding the table. Server-side
 filtering and bounded pagination are unchanged.
+
+**Item activation**:
+Use **Deactivate** to retire an item from active use and **Activate** to make it active again.
+Both desktop and phone row menus ask for confirmation. The item remains visible in Item Master;
+inactive items display **Inactive** and can be found with the corresponding status filter.
+Activation changes only the item's active flag and audit metadata. Stock quantities, batches,
+prices, and existing document references are retained. New transaction item choices include only
+active items, with filtering applied on the server before pagination. Creating a transaction or
+resubmitting a draft's line list validates all referenced items in the database transaction,
+including framing components and template inputs/outputs. A selection that became inactive after
+the form loaded must be replaced or reactivated before saving. Metadata-only requests that omit
+the line list retain their existing behavior; a form that resubmits lines must pass the same check.
+Saved inactive references remain readable. Existing-reference receiving, fulfillment, and reversal
+operations retain their workflow rules. Item deletion is no longer exposed by the
+UI or item endpoint. Previously soft-deleted records remain hidden and are not restored by activation.
+
+Stock Ledger and report filters include inactive items so users can inspect their stock and
+transaction history. The mobile stock scanner also remains a read-only lookup of inactive stock.
+Transaction entry uses active-only item queries; history readers must not reuse that restriction.
+Inactive/unavailable selections return safe `409` errors with `TRANSACTION_ITEM_INACTIVE` or
+`TRANSACTION_ITEM_UNAVAILABLE`, with guidance to replace or reactivate the item and try again.
 
 **In-transit breakdown**:
 Click a positive **In Transit** quantity in either list layout to open the item's
@@ -1213,11 +1234,23 @@ Update item details.
 
 **Permissions**: `edit` on `items`
 
-#### DELETE /api/items/[id]
+#### PATCH /api/items/[id]
 
-Delete (deactivate) item.
+Activate or deactivate an item. Accepts exactly `{ "isActive": true }` or
+`{ "isActive": false }`, with a maximum request body of 1 KiB. Returns
+`{ "data": { "id": "<item UUID>", "isActive": true } }` with the saved active flag.
 
-**Permissions**: `delete` on `items`
+**Permissions**: `edit` on `items`, authenticated company scope, and database RLS.
+
+The operation uses one atomic item update, preserves stock/history, and logs an item update.
+Safe errors use `ITEM_ACTIVATION_INVALID_REQUEST` (`400`), `ITEM_ACTIVATION_UNAUTHORIZED` (`401`),
+`ITEM_ACTIVATION_FORBIDDEN` (`403`), `ITEM_ACTIVATION_NOT_FOUND` (`404`), and
+`ITEM_ACTIVATION_FAILED` (`500`). The confirmation remains open after a failed save for recovery
+or retry. Successful saves refresh affected item lists, details, selectors, statistics, and reorder
+views without a browser reload; cached affected queries are marked stale.
+
+`DELETE /api/items/[id]` is unsupported and returns `405`. Deleting an item's individual custom
+fields, prices, or unit options follows those resources' separate rules.
 
 ### Warehouse Management
 

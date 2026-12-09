@@ -2,6 +2,7 @@ export const DELIVERY_NOTES_QUERY_KEY = "delivery-notes";
 export const DELIVERY_NOTE_ALLOCATION_AVAILABILITY_QUERY_KEY = "allocation-availability";
 export const PICK_LISTS_QUERY_KEY = "pick-lists";
 export const WAREHOUSE_DASHBOARD_QUERY_KEY = "warehouse-dashboard";
+export const OPERATIONS_OVERVIEW_QUERY_SEGMENT = "operations-overview";
 export const NOTIFICATIONS_QUERY_KEY = "notifications";
 export const ITEMS_QUERY_KEY = "items";
 export const ITEM_INVENTORY_QUERY_KEY = [ITEMS_QUERY_KEY, "inventory"] as const;
@@ -37,5 +38,6 @@ export const PRODUCT_MOVEMENT_REPORT_QUERY_KEY = "product-movement-report";
 export const STOCK_LEDGER_QUERY_KEY = "stock-ledger";
 export const INVENTORY_RESERVATIONS_QUERY_KEY = "inventory-reservations";
 export const USER_PROFILE_QUERY_KEY = "user-profile";
+export const VAN_ITEMS_QUERY_KEY = "vanItems";
 
 export const EXPIRED_BATCHES_REPORT_QUERY_KEY = "expired-batches-report";

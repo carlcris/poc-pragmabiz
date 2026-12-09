@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { NextRequest, NextResponse } from "next/server";
@@ -85,7 +86,7 @@ async function GETHandler(request: NextRequest) {
       .from("sales_quotations")
       .select(
         `
-        *,
+        id, company_id, quotation_code, customer_id, quotation_date, valid_until, date_received, due_date, items_received, payment_terms, status, accepted_by_name, accepted_channel, accepted_at, frame_job_order_id, draft_invoice_id, subtotal, discount_amount, tax_amount, total_amount, terms_conditions, notes, created_by, created_at, updated_at,
         customers:customer_id (
           id,
           customer_name,
@@ -149,7 +150,7 @@ async function GETHandler(request: NextRequest) {
         .from("sales_quotation_items")
         .select(
           `
-          *,
+          id, quotation_id, item_id, item_description, quantity, fulfilled_qty, uom_id, pricing_tier, pricing_tier_name, rate, discount_percent, discount_amount, tax_percent, tax_amount, line_total, sort_order,
           items (
             id,
             item_code,
@@ -264,6 +265,8 @@ async function POSTHandler(request: NextRequest) {
         p_payment_terms: body.paymentTerms ?? null,
       }
     );
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(rpcError);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (rpcError || typeof quotationId !== "string") {
       logQuotationError("Error creating quotation:", rpcError);

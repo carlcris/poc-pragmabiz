@@ -140,6 +140,7 @@ export default function StockLedgerPage() {
             <div className="space-y-2">
               <label className="text-sm font-medium">{t("item")} *</label>
               <ItemSelect
+                includeInactive
                 value={selectedItemId}
                 selectedOption={selectedItem}
                 onValueChange={handleItemChange}

@@ -337,6 +337,7 @@ it.each([
     if (suffix) {
       expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("get_items_enhanced_export", {
         p_company_id: "company",
+        p_is_active: null,
         p_business_unit_id: "unit",
         p_search: null,
         p_category_id: null,
@@ -463,3 +464,36 @@ it.each([null, undefined, "invalid"])(
     }
   }
 );
+
+it.each([true, false, undefined])(
+  "forwards isActive=%s before inventory paging and counting",
+  async (isActive) => {
+    mockInventoryPreviewRead([]);
+    const flag = isActive === undefined ? "" : `&isActive=${isActive}`;
+    const response = await GET(
+      new NextRequest(`http://localhost/api/items?view=inventory&page=2&limit=5${flag}`)
+    );
+    expect(response.status).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+      "get_items_enhanced_page",
+      expect.objectContaining({ p_is_active: isActive ?? null, p_page: 2, p_limit: 5 })
+    );
+    expect((await response.json()).pagination).toEqual({
+      page: 2,
+      limit: 5,
+      total: 81,
+      totalPages: 17,
+    });
+  }
+);
+
+it("forwards the same active filter to statistics without filtering history by default", async () => {
+  const response = await GET(
+    new NextRequest("http://localhost/api/items?statsOnly=true&isActive=true")
+  );
+  expect(response.status).toBe(200);
+  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+    "get_items_enhanced_stats",
+    expect.objectContaining({ p_is_active: true })
+  );
+});

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useForm, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useLocale, useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { Lock } from "lucide-react";
 import { toast } from "sonner";
 import { BusinessUnitSelect } from "@/components/business-units/BusinessUnitSelect";
@@ -86,6 +87,7 @@ const getLinesSignature = (lines: DocumentFormLine[]) =>
 
 export function LoadListEditor({ loadList }: LoadListEditorProps) {
   const t = useTranslations("loadListPage");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const tValidation = useTranslations("loadListValidation");
   const locale = useLocale();
   const router = useRouter();
@@ -225,12 +227,13 @@ export function LoadListEditor({ loadList }: LoadListEditorProps) {
     } catch (error) {
       const apiError = error instanceof Error ? error.cause : null;
       setSaveError(
-        typeof apiError === "object" &&
+        getTransactionEntryErrorMessage(error, tEntryErrors) ??
+          (typeof apiError === "object" &&
           apiError !== null &&
           "error" in apiError &&
           typeof apiError.error === "string"
-          ? apiError.error
-          : t("saveError")
+            ? apiError.error
+            : t("saveError"))
       );
     }
   };

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
 import { MobileHeader } from "@/components/mobile/MobileHeader";
 import { CustomerSearchDialog } from "@/components/mobile/CustomerSearchDialog";
 import { QuickCustomerForm } from "@/components/mobile/QuickCustomerForm";
@@ -27,8 +28,13 @@ import {
   Percent,
 } from "lucide-react";
 import { useUserVanWarehouse, useVanItems } from "@/hooks/useVanWarehouse";
+import type { VanItemOption } from "@/types/van-item-options";
+import type { VanSalePaymentMethod } from "@/types/van-sale";
+import { useCreateVanSale } from "@/hooks/useCreateVanSale";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { DataTablePagination } from "@/components/shared/DataTablePagination";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import type { Customer } from "@/types/customer";
-import { useQueryClient } from "@tanstack/react-query";
 
 type CartItem = {
   itemId: string;
@@ -42,17 +48,6 @@ type CartItem = {
   discount: number; // Discount percentage
 };
 
-type VanInventoryItem = {
-  itemId: string;
-  itemCode: string;
-  itemName: string;
-  unitPrice: number;
-  uomId: string;
-  uomName: string;
-  availableStock: number;
-  categoryName?: string;
-};
-
 type MobileItem = {
   itemId: string;
   itemCode: string;
@@ -64,36 +59,30 @@ type MobileItem = {
 };
 
 type PaymentInput = {
-  method: string;
+  method: VanSalePaymentMethod;
   amount: number;
   reference?: string;
 };
 
-type PaymentResult = {
-  method: string;
-  amount: number;
-};
-
-type VanSaleResponse = {
-  data: {
-    payments: PaymentResult[];
-    orderNumber: string;
-    invoiceNumber: string;
-    totalAmount: number;
-  };
-};
-
 export default function SellPage() {
-  const queryClient = useQueryClient();
+  const tEntryErrors = useTranslations("transactionEntryErrors");
+  const tCatalog = useTranslations("vanSalesItemPicker");
   const { data: vanData, isLoading: vanLoading } = useUserVanWarehouse();
-  const { data: itemsData, isLoading: itemsLoading } = useVanItems(vanData?.vanWarehouseId);
+  const createSale = useCreateVanSale(vanData?.employeeId);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
+  const [itemPage, setItemPage] = useState(1);
+  const debouncedSearch = useDebouncedValue(searchTerm.trim());
+  const {
+    data: itemsData,
+    isLoading: itemsLoading,
+    isError: itemsError,
+    refetch: reloadItems,
+  } = useVanItems(vanData?.vanWarehouseId, debouncedSearch, itemPage);
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
   const [showCustomerForm, setShowCustomerForm] = useState(false);
   const [showPaymentDialog, setShowPaymentDialog] = useState(false);
-  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [alertState, setAlertState] = useState<{
     open: boolean;
     title: string;
@@ -109,16 +98,19 @@ export default function SellPage() {
   const vanName = vanData?.vanWarehouse?.name || "No Van Assigned";
   const driverName = vanData?.fullName || "Driver";
 
-  const items = (itemsData as { inventory?: VanInventoryItem[] } | undefined)?.inventory || [];
-  const filteredItems = searchTerm
-    ? items.filter((item) => {
-        const matchesSearch =
-          item.itemName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          item.itemCode.toLowerCase().includes(searchTerm.toLowerCase());
-        const hasStock = item.availableStock > 0;
-        return matchesSearch && hasStock;
-      })
-    : [];
+  const items = itemsData?.data ?? [];
+  const pagination = itemsData?.pagination;
+
+  useEffect(() => {
+    if (pagination?.page === itemPage && itemPage > Math.max(1, pagination.totalPages)) {
+      setItemPage(Math.max(1, pagination.totalPages));
+    }
+  }, [itemPage, pagination]);
+
+  const changeItemSearch = (value: string) => {
+    setSearchTerm(value);
+    setItemPage(1);
+  };
 
   // Calculate totals with discount
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
@@ -130,7 +122,7 @@ export default function SellPage() {
   const tax = taxableAmount * 0.12; // 12% VAT
   const total = taxableAmount + tax;
 
-  const addToCart = (item: VanInventoryItem) => {
+  const addToCart = (item: VanItemOption) => {
     // Check if item has stock available
     if (!item.availableStock || item.availableStock <= 0) {
       setAlertState({
@@ -172,7 +164,7 @@ export default function SellPage() {
       ]);
     }
     // Clear search box after adding item
-    setSearchTerm("");
+    changeItemSearch("");
   };
 
   const handleAddToCart = (item: MobileItem) => {
@@ -246,13 +238,11 @@ export default function SellPage() {
   };
 
   const handleProcessPayment = async (payments: PaymentInput[]) => {
-    if (!selectedCustomer || !vanData?.vanWarehouseId) return;
-
-    setIsProcessingPayment(true);
+    if (createSale.isPending || !selectedCustomer || !vanData?.vanWarehouseId) return;
 
     try {
       // Prepare payment data for complete workflow
-      const paymentData = {
+      const result = await createSale.mutateAsync({
         customerId: selectedCustomer.id,
         warehouseId: vanData.vanWarehouseId,
         lineItems: cart.map((item) => ({
@@ -269,31 +259,12 @@ export default function SellPage() {
           reference: p.reference || undefined,
         })),
         notes: "Van sales transaction",
-      };
-
-      const response = await fetch("/api/van-sales/process-payment", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(paymentData),
       });
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to process payment");
-      }
-
-      const result = (await response.json()) as VanSaleResponse;
-
-      // Invalidate sales stats to refresh dashboard
-      queryClient.invalidateQueries({ queryKey: ["vanSalesStats"] });
-      queryClient.invalidateQueries({ queryKey: ["vanInventory"] });
 
       // Clear cart and customer after successful payment
       setCart([]);
       setSelectedCustomer(null);
-      setSearchTerm("");
+      changeItemSearch("");
       setShowPaymentDialog(false);
 
       const paymentSummary = result.data.payments
@@ -310,11 +281,11 @@ export default function SellPage() {
       setAlertState({
         open: true,
         title: "Payment Failed",
-        description: error instanceof Error ? error.message : "Unknown error occurred",
+        description:
+          getTransactionEntryErrorMessage(error, tEntryErrors) ??
+          (error instanceof Error ? error.message : "Unknown error occurred"),
         variant: "destructive",
       });
-    } finally {
-      setIsProcessingPayment(false);
     }
   };
 
@@ -411,7 +382,7 @@ export default function SellPage() {
               <Input
                 placeholder="Search items..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => changeItemSearch(e.target.value)}
                 className="pl-9"
               />
             </div>
@@ -419,7 +390,16 @@ export default function SellPage() {
         </Card>
 
         {/* Item List */}
-        {itemsLoading ? (
+        {itemsError ? (
+          <Alert variant="destructive">
+            <AlertDescription className="flex flex-wrap items-center gap-3">
+              {tCatalog("loadFailed")}
+              <Button variant="outline" size="sm" onClick={() => void reloadItems()}>
+                {tCatalog("retry")}
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : itemsLoading ? (
           <div className="space-y-3">
             {[1, 2, 3].map((i) => (
               <Card key={i}>
@@ -436,9 +416,9 @@ export default function SellPage() {
               </Card>
             ))}
           </div>
-        ) : filteredItems.length > 0 ? (
+        ) : items.length > 0 ? (
           <div className="space-y-3">
-            {filteredItems.map((item) => (
+            {items.map((item) => (
               <MobileItemCard
                 key={item.itemId}
                 item={item}
@@ -446,6 +426,15 @@ export default function SellPage() {
                 inCart={cart.some((ci) => ci.itemId === item.itemId)}
               />
             ))}
+            {pagination && pagination.totalPages > 1 && (
+              <DataTablePagination
+                currentPage={pagination.page}
+                totalPages={pagination.totalPages}
+                pageSize={pagination.limit}
+                totalItems={pagination.total}
+                onPageChange={setItemPage}
+              />
+            )}
           </div>
         ) : null}
 
@@ -593,18 +582,14 @@ export default function SellPage() {
         )}
 
         {/* Empty State */}
-        {cart.length === 0 && filteredItems.length === 0 && !itemsLoading && (
+        {cart.length === 0 && items.length === 0 && !itemsLoading && !itemsError && (
           <Card>
             <CardContent className="pt-6">
               <div className="space-y-3 text-center">
                 <ShoppingCart className="mx-auto h-16 w-16 text-gray-300" />
-                <h3 className="text-lg font-semibold text-gray-700">
-                  {searchTerm ? "No Items Found" : "Search for Items"}
-                </h3>
+                <h3 className="text-lg font-semibold text-gray-700">{tCatalog("empty")}</h3>
                 <p className="text-sm text-gray-500">
-                  {searchTerm
-                    ? "No items match your search"
-                    : "Use the search box above to find items"}
+                  {tCatalog(searchTerm ? "noMatches" : "noAvailableItems")}
                 </p>
               </div>
             </CardContent>
@@ -640,7 +625,7 @@ export default function SellPage() {
         onOpenChange={setShowPaymentDialog}
         totalAmount={total}
         onConfirm={handleProcessPayment}
-        isProcessing={isProcessingPayment}
+        isProcessing={createSale.isPending}
       />
 
       <MobileAlert

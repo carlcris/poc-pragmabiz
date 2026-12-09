@@ -754,6 +754,7 @@ id,
 
     const statsRpcPayload = {
       p_company_id: companyId,
+      p_is_active: isActive,
       p_search: search,
       p_category_id: rawCategory,
       p_warehouse_id: rawWarehouseId,

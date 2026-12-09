@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import {
   getLineManufacturingStatus,
   type LineManufacturingContext,
@@ -601,6 +602,8 @@ async function POSTHandler(request: NextRequest) {
         p_items: orderData.lineItems,
       }
     );
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(orderError);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (orderError || !orderId) {
       console.error("Failed to create sales order transaction", {

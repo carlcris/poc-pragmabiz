@@ -2,7 +2,9 @@ import type {
   Invoice,
   InvoiceFilters,
   CreateInvoiceRequest,
+  CreateInvoiceResponse,
   UpdateInvoiceRequest,
+  UpdateInvoiceResponse,
   RecordPaymentRequest,
   InvoicePayment,
 } from "@/types/invoice";
@@ -42,23 +44,31 @@ export const invoicesApi = {
     return response.json();
   },
 
-  async createInvoice(data: CreateInvoiceRequest): Promise<Invoice> {
+  async createInvoice(data: CreateInvoiceRequest): Promise<CreateInvoiceResponse> {
     const response = await fetch(`${API_BASE_URL}/invoices`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    if (!response.ok) throw new Error("Failed to create invoice");
+    if (!response.ok) {
+      throw new Error("Failed to create invoice", {
+        cause: await response.json().catch(() => null),
+      });
+    }
     return response.json();
   },
 
-  async updateInvoice(id: string, data: UpdateInvoiceRequest): Promise<Invoice> {
+  async updateInvoice(id: string, data: UpdateInvoiceRequest): Promise<UpdateInvoiceResponse> {
     const response = await fetch(`${API_BASE_URL}/invoices/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    if (!response.ok) throw new Error("Failed to update invoice");
+    if (!response.ok) {
+      throw new Error("Failed to update invoice", {
+        cause: await response.json().catch(() => null),
+      });
+    }
     return response.json();
   },
 

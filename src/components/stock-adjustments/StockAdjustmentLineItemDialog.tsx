@@ -79,6 +79,7 @@ export function StockAdjustmentLineItemDialog({
   const debouncedBatchSearch = useDebouncedValue(batchSearch.trim());
   const { data: itemsData, isLoading: isItemsLoading } = useItems({
     search: debouncedItemSearch || undefined,
+    isActive: true,
     limit: 5,
   });
   const items = useMemo(() => itemsData?.data || [], [itemsData?.data]);
@@ -601,8 +602,9 @@ export function StockAdjustmentLineItemDialog({
                           }}
                           searchValue={itemSearch}
                           onSearchValueChange={setItemSearch}
-                          options={items.filter((entry) => entry.isActive)}
+                          options={items}
                           selectedOption={selectedItem}
+                          includeSelectedOptionInList={false}
                           getOptionValue={(entry) => entry.id}
                           getOptionLabel={(entry) => `${entry.code} - ${entry.name}`}
                           getOptionSearchValue={(entry) => `${entry.code} ${entry.name}`}

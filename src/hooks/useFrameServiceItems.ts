@@ -18,7 +18,7 @@ export function useFrameServiceItems(): {
   resolve: (billingMode: BillingMode) => FrameServiceItem | null;
   isReady: boolean;
 } {
-  const { data, isLoading } = useItems({ search: "SVC-", limit: 20 });
+  const { data, isLoading } = useItems({ search: "SVC-", limit: 20, isActive: true });
 
   return useMemo(() => {
     const byCode = new Map((data?.data ?? []).map((item) => [item.code, item]));

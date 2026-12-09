@@ -1,3 +1,5 @@
+import type { Tables } from "@/types/database.types";
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
@@ -16,6 +18,78 @@ import {
   createStockRequisitionSaveErrorResponse,
 } from "./save-request";
 import { resolveStockRequisitionDocumentSettings } from "@/lib/stock-requisitions/document-settings";
+type StockRequisitionListItemRow = {
+  id: string;
+  sr_id: string;
+  item_id: string;
+  item_unit_option_id?: string | null;
+  uom_id: string;
+  units_of_measure?: {
+    id: string;
+    code: string;
+    symbol?: string | null;
+  } | null;
+  item_unit_options?:
+    | (DbItemUnitOptionRow & {
+        units_of_measure?:
+          | {
+              id: string;
+              code: string;
+              name: string;
+              symbol: string | null;
+            }
+          | {
+              id: string;
+              code: string;
+              name: string;
+              symbol: string | null;
+            }[]
+          | null;
+      })
+    | null;
+  item?: {
+    id: string;
+    item_code: string;
+    item_name: string;
+  } | null;
+  requested_qty: number | string;
+  unit_price: number | string;
+  total_price: number | string;
+  fulfilled_qty: number | string;
+  outstanding_qty: number | string;
+  notes: string | null;
+};
+type StockRequisitionListQueryRow = Pick<
+  Tables<"stock_requisitions">,
+  | "id"
+  | "company_id"
+  | "business_unit_id"
+  | "sr_number"
+  | "supplier_id"
+  | "requisition_date"
+  | "required_by_date"
+  | "requested_by"
+  | "status"
+  | "notes"
+  | "currency"
+  | "created_by"
+  | "created_at"
+  | "updated_at"
+> & {
+  business_unit: { id: string; name: string; code: string } | null;
+  supplier: {
+    id: string;
+    supplier_name: string;
+    supplier_code: string;
+    lang?: string | null;
+    contact_person?: string | null;
+    email?: string | null;
+    phone?: string | null;
+  } | null;
+  requested_by_user: { id: string; email: string; first_name: string; last_name: string } | null;
+  created_by_user: { id: string; email: string; first_name: string; last_name: string } | null;
+  items: StockRequisitionListItemRow[] | null;
+};
 
 const normalizeCurrency = (value: unknown): string | null => {
   if (typeof value !== "string") return null;
@@ -49,7 +123,7 @@ async function GETHandler(request: NextRequest) {
       .from("stock_requisitions")
       .select(
         `
-        *,
+        id, company_id, business_unit_id, sr_number, supplier_id, requisition_date, required_by_date, requested_by, status, notes, currency, created_by, created_at, updated_at,
         supplier:suppliers(id, supplier_name, supplier_code),
         business_unit:business_units(id, name, code),
         requested_by_user:users!stock_requisitions_requested_by_fkey(id, email, first_name, last_name),
@@ -123,54 +197,16 @@ async function GETHandler(request: NextRequest) {
 
     query = query.range(from, to).order("created_at", { ascending: false });
 
-    const { data: requisitions, error, count } = await query;
+    const {
+      data: requisitions,
+      error,
+      count,
+    } = await query.returns<StockRequisitionListQueryRow[]>();
 
     if (error) {
       console.error("Error fetching stock requisitions:", error);
       return NextResponse.json({ error: "Failed to fetch stock requisitions" }, { status: 500 });
     }
-
-    type StockRequisitionListItemRow = {
-      id: string;
-      sr_id: string;
-      item_id: string;
-      item_unit_option_id?: string | null;
-      uom_id: string;
-      units_of_measure?: {
-        id: string;
-        code: string;
-        symbol?: string | null;
-      } | null;
-      item_unit_options?:
-        | (DbItemUnitOptionRow & {
-            units_of_measure?:
-              | {
-                  id: string;
-                  code: string;
-                  name: string;
-                  symbol: string | null;
-                }
-              | {
-                  id: string;
-                  code: string;
-                  name: string;
-                  symbol: string | null;
-                }[]
-              | null;
-          })
-        | null;
-      item?: {
-        id: string;
-        item_code: string;
-        item_name: string;
-      } | null;
-      requested_qty: number | string;
-      unit_price: number | string;
-      total_price: number | string;
-      fulfilled_qty: number | string;
-      outstanding_qty: number | string;
-      notes: string | null;
-    };
 
     // Format response
     const formattedRequisitions = requisitions?.map((sr) => {
@@ -358,6 +394,8 @@ async function POSTHandler(request: NextRequest) {
         ...(item.notes !== undefined ? { notes: item.notes } : {}),
       })),
     });
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(error);
+    if (transactionEntryFailure) return transactionEntryFailure;
     if (error) {
       console.error("Error creating stock requisition:", error);
       return createStockRequisitionSaveErrorResponse(error.message);

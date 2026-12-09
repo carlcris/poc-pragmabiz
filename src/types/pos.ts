@@ -46,13 +46,40 @@ export interface POSTransaction {
   updatedAt: string;
 }
 
-export interface POSTransactionCreate {
+export type POSTransactionCreate = {
   customerId?: string;
   warehouseId?: string;
-  items: Omit<POSCartItem, "id">[];
+  items: Pick<
+    POSCartItem,
+    | "itemId"
+    | "itemCode"
+    | "itemName"
+    | "quantity"
+    | "pricingTier"
+    | "pricingTierName"
+    | "unitPrice"
+    | "discount"
+  >[];
   payments: POSPayment[];
   notes?: string;
-}
+};
+
+export type POSTransactionCheckoutResponse = {
+  data: Omit<POSTransaction, "customerId" | "customerName" | "notes"> & {
+    customerId: string;
+    customerName: string;
+    notes: string | null;
+  };
+  integrations: {
+    stockTransactionId?: string;
+    saleJournalEntryId: string;
+    cogsJournalEntryId?: string;
+    salesInvoiceId: string;
+    salesInvoiceNumber: string;
+    invoicePaymentIds: string[];
+    invoicePaymentCodes: string[];
+  };
+};
 
 export interface POSSessionSummary {
   sessionId: string;

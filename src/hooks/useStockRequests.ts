@@ -38,12 +38,15 @@ type StockRequestDraftErrorCode = (typeof STOCK_REQUEST_DRAFT_ERROR_CODES)[numbe
 type StockRequestDraftMutationMessages = {
   success: string;
   fallbackError: string;
+  getTransactionError: (error: unknown) => string | null;
   errors: Partial<Record<StockRequestDraftErrorCode, string>>;
 };
 
 const getDraftMutationError = (error: unknown, messages: StockRequestDraftMutationMessages) => {
   const code = getApiErrorCode(error, STOCK_REQUEST_DRAFT_ERROR_CODES);
-  return (code && messages.errors[code]) || messages.fallbackError;
+  return (
+    messages.getTransactionError(error) ?? (code && messages.errors[code]) ?? messages.fallbackError
+  );
 };
 
 /**

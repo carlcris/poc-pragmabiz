@@ -3,15 +3,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { MoreVertical, Pencil, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { InventoryItemActionsMenu } from "@/components/items/InventoryItemActionsMenu";
 import { InventoryPreviewQuantity } from "@/components/items/InventoryPreviewQuantity";
 import {
   ItemStockInTransitQuantity,
@@ -22,12 +15,6 @@ import {
   type OpenItemQuantityComposition,
 } from "@/components/items/ItemQuantityCompositionTrigger";
 import { ItemImage } from "@/components/items/ItemImage";
-import {
-  AnyPermissionGuard,
-  DeleteGuard,
-  EditGuard,
-} from "@/components/permissions/PermissionGuard";
-import { RESOURCES } from "@/constants/resources";
 import type { ItemInventoryRow } from "@/types/item-inventory";
 import type { InventoryPreviewQuantityFormatter } from "@/lib/items/inventory-preview-quantity";
 
@@ -37,15 +24,15 @@ type InventoryItemMobileListProps = {
   formatPreviewQuantity: InventoryPreviewQuantityFormatter;
   formatTransitQuantity: InventoryPreviewQuantityFormatter;
   onEditItem: (item: ItemInventoryRow) => void;
-  onDeleteItem: (item: ItemInventoryRow) => void;
+  onChangeActivation: (item: ItemInventoryRow, trigger: HTMLButtonElement | null) => void;
   onOpenQuantityComposition: OpenItemQuantityComposition;
   onOpenStockInTransit: OpenItemStockInTransit;
-  isDeletePending: boolean;
+  isActivationPending: boolean;
 };
 
 /**
  * Phone layout of the inventory items list: one stacked row per item instead of the
- * 1240px table, with every table column kept. Edit and Delete live in the row menu.
+ * 1240px table, with every table column kept. Edit and activation live in the row menu.
  */
 export function InventoryItemMobileList({
   items,
@@ -53,13 +40,12 @@ export function InventoryItemMobileList({
   formatPreviewQuantity,
   formatTransitQuantity,
   onEditItem,
-  onDeleteItem,
+  onChangeActivation,
   onOpenQuantityComposition,
   onOpenStockInTransit,
-  isDeletePending,
+  isActivationPending,
 }: InventoryItemMobileListProps) {
   const t = useTranslations("itemsPage");
-  const tCommon = useTranslations("common");
 
   const renderPreviewQuantity = (item: ItemInventoryRow, baseQuantity: number) => (
     <InventoryPreviewQuantity
@@ -100,37 +86,12 @@ export function InventoryItemMobileList({
                 </span>
               </span>
             </Link>
-            <AnyPermissionGuard resource={RESOURCES.ITEMS} actions={["edit", "delete"]}>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    className="-mr-2.5 -mt-1.5 h-11 w-11 shrink-0 p-0"
-                    aria-label={t("moreActions")}
-                  >
-                    <MoreVertical className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-44">
-                  <EditGuard resource={RESOURCES.ITEMS}>
-                    <DropdownMenuItem className="min-h-11" onClick={() => onEditItem(item)}>
-                      <Pencil className="h-4 w-4" />
-                      <span>{tCommon("edit")}</span>
-                    </DropdownMenuItem>
-                  </EditGuard>
-                  <DeleteGuard resource={RESOURCES.ITEMS}>
-                    <DropdownMenuItem
-                      className="min-h-11 text-destructive focus:text-destructive"
-                      onClick={() => onDeleteItem(item)}
-                      disabled={isDeletePending}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      <span>{tCommon("delete")}</span>
-                    </DropdownMenuItem>
-                  </DeleteGuard>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </AnyPermissionGuard>
+            <InventoryItemActionsMenu
+              item={item}
+              onEditItem={onEditItem}
+              onChangeActivation={onChangeActivation}
+              isActivationPending={isActivationPending}
+            />
           </div>
           <dl className="grid grid-cols-3 gap-2 tabular-nums sm:grid-cols-5">
             <div className="flex flex-col">

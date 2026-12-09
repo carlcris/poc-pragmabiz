@@ -1,15 +1,85 @@
+import type { Json, Tables } from "@/types/database.types";
+import {
+  readTransactionEntryPayload,
+  requireTransactionEntryContext,
+  INVOICE_ENTRY_KEYS,
+  INVOICE_LINE_KEYS,
+} from "@/lib/server/transaction-entry-request";
+import { unexpectedTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
+import { recordTransactionEntryActivity } from "@/lib/server/transaction-entry-activity";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { NextRequest, NextResponse } from "next/server";
-import { calculateInvoiceCommission } from "@/services/commission/commissionService";
 import { requirePermission } from "@/lib/auth";
 import { RESOURCES } from "@/constants/resources";
-import type { CreateInvoiceRequest } from "@/types/invoice";
+type InvoiceListRow = Pick<
+  Tables<"sales_invoices">,
+  | "id"
+  | "company_id"
+  | "invoice_code"
+  | "customer_id"
+  | "warehouse_id"
+  | "sales_order_id"
+  | "invoice_date"
+  | "due_date"
+  | "status"
+  | "subtotal"
+  | "discount_amount"
+  | "tax_amount"
+  | "total_amount"
+  | "amount_paid"
+  | "amount_due"
+  | "billing_address_line1"
+  | "billing_city"
+  | "billing_state"
+  | "billing_postal_code"
+  | "billing_country"
+  | "payment_terms"
+  | "notes"
+  | "primary_employee_id"
+  | "commission_total"
+  | "commission_split_count"
+  | "created_by"
+  | "created_at"
+  | "updated_at"
+> & {
+  custom_fields: Json;
+  customers: { id: string; customer_name: string; email: string | null } | null;
+  sales_orders: { id: string; order_code: string } | null;
+  primary_employee: { id: string; first_name: string; last_name: string } | null;
+};
+type InvoiceListItemRow = Pick<
+  Tables<"sales_invoice_items">,
+  | "id"
+  | "invoice_id"
+  | "item_id"
+  | "item_description"
+  | "quantity"
+  | "uom_id"
+  | "pricing_tier"
+  | "pricing_tier_name"
+  | "rate"
+  | "discount_percent"
+  | "tax_percent"
+  | "line_total"
+  | "sort_order"
+> & {
+  items: { item_code: string; item_name: string } | null;
+  units_of_measure: { code: string; name: string } | null;
+};
+const invoiceLocationId = (fields: Json): string | null =>
+  typeof fields === "object" &&
+  fields !== null &&
+  !Array.isArray(fields) &&
+  typeof fields.locationId === "string"
+    ? fields.locationId
+    : null;
 
 // GET /api/invoices
 async function GETHandler(request: NextRequest) {
   try {
-    await requirePermission(RESOURCES.SALES_INVOICES, "view");
+    const unauthorized = await requirePermission(RESOURCES.SALES_INVOICES, "view");
+    if (unauthorized) return unauthorized;
     const { supabase } = await createServerClientWithBU();
     const { searchParams } = new URL(request.url);
 
@@ -39,7 +109,7 @@ async function GETHandler(request: NextRequest) {
       .from("sales_invoices")
       .select(
         `
-        *,
+        id, company_id, invoice_code, customer_id, warehouse_id, custom_fields, sales_order_id, invoice_date, due_date, status, subtotal, discount_amount, tax_amount, total_amount, amount_paid, amount_due, billing_address_line1, billing_city, billing_state, billing_postal_code, billing_country, payment_terms, notes, primary_employee_id, commission_total, commission_split_count, created_by, created_at, updated_at,
         customers:customer_id (
           id,
           customer_name,
@@ -99,7 +169,7 @@ async function GETHandler(request: NextRequest) {
 
     query = query.range(from, to).order("created_at", { ascending: false });
 
-    const { data: invoices, error, count } = await query;
+    const { data: invoices, error, count } = await query.returns<InvoiceListRow[]>();
 
     if (error) {
       return NextResponse.json({ error: "Failed to fetch invoices" }, { status: 500 });
@@ -108,7 +178,7 @@ async function GETHandler(request: NextRequest) {
     const locationIds = new Set<string>();
     const warehouseIds = new Set<string>();
     invoices?.forEach((invoice) => {
-      const locationId = invoice.custom_fields?.locationId;
+      const locationId = invoiceLocationId(invoice.custom_fields);
       if (locationId) locationIds.add(locationId);
       if (invoice.warehouse_id) warehouseIds.add(invoice.warehouse_id);
     });
@@ -137,7 +207,7 @@ async function GETHandler(request: NextRequest) {
       .from("sales_invoice_items")
       .select(
         `
-        *,
+        id, invoice_id, item_id, item_description, quantity, uom_id, pricing_tier, pricing_tier_name, rate, discount_percent, tax_percent, line_total, sort_order,
         items:item_id (
           item_code,
           item_name
@@ -150,12 +220,13 @@ async function GETHandler(request: NextRequest) {
       )
       .in("invoice_id", invoiceIds)
       .is("deleted_at", null)
-      .order("sort_order", { ascending: true });
+      .order("sort_order", { ascending: true })
+      .returns<InvoiceListItemRow[]>();
 
     // Format response
     const formattedInvoices = invoices?.map((invoice) => {
       const invoiceItems = items?.filter((item) => item.invoice_id === invoice.id) || [];
-      const locationId = invoice.custom_fields?.locationId;
+      const locationId = invoiceLocationId(invoice.custom_fields);
       const location = locationId ? locationsMap.get(locationId) : null;
       const warehouse = invoice.warehouse_id ? warehousesMap.get(invoice.warehouse_id) : null;
 
@@ -168,7 +239,7 @@ async function GETHandler(request: NextRequest) {
         customerEmail: invoice.customers?.email || "",
         warehouseId: invoice.warehouse_id || null,
         warehouseName: warehouse?.warehouse_name || "",
-        locationId: invoice.custom_fields?.locationId || null,
+        locationId: invoiceLocationId(invoice.custom_fields) || null,
         locationCode: location?.code || null,
         locationName: location?.name || null,
         salesOrderId: invoice.sales_order_id,
@@ -182,22 +253,22 @@ async function GETHandler(request: NextRequest) {
           itemCode: item.items?.item_code || "",
           itemName: item.items?.item_name || "",
           description: item.item_description || "",
-          quantity: parseFloat(item.quantity),
+          quantity: Number(item.quantity),
           uomId: item.uom_id,
           uomCode: item.units_of_measure?.code || "",
           pricingTier: item.pricing_tier || undefined,
           pricingTierName: item.pricing_tier_name || undefined,
-          unitPrice: parseFloat(item.rate),
-          discount: parseFloat(item.discount_percent),
-          taxRate: parseFloat(item.tax_percent),
-          lineTotal: parseFloat(item.line_total),
+          unitPrice: Number(item.rate),
+          discount: Number(item.discount_percent),
+          taxRate: Number(item.tax_percent),
+          lineTotal: Number(item.line_total),
         })),
-        subtotal: parseFloat(invoice.subtotal),
-        totalDiscount: parseFloat(invoice.discount_amount),
-        totalTax: parseFloat(invoice.tax_amount),
-        totalAmount: parseFloat(invoice.total_amount),
-        amountPaid: parseFloat(invoice.amount_paid),
-        amountDue: parseFloat(invoice.amount_due),
+        subtotal: Number(invoice.subtotal),
+        totalDiscount: Number(invoice.discount_amount),
+        totalTax: Number(invoice.tax_amount),
+        totalAmount: Number(invoice.total_amount),
+        amountPaid: Number(invoice.amount_paid),
+        amountDue: Number(invoice.amount_due),
         billingAddress: invoice.billing_address_line1 || "",
         billingCity: invoice.billing_city || "",
         billingState: invoice.billing_state || "",
@@ -209,7 +280,7 @@ async function GETHandler(request: NextRequest) {
         primaryEmployeeName: invoice.primary_employee
           ? `${invoice.primary_employee.first_name} ${invoice.primary_employee.last_name}`
           : "",
-        commissionTotal: parseFloat(invoice.commission_total),
+        commissionTotal: Number(invoice.commission_total),
         commissionSplitCount: invoice.commission_split_count,
         createdBy: invoice.created_by,
         createdAt: invoice.created_at,
@@ -234,158 +305,29 @@ async function GETHandler(request: NextRequest) {
 // POST /api/invoices
 async function POSTHandler(request: NextRequest) {
   try {
-    await requirePermission(RESOURCES.SALES_INVOICES, "create");
-    const { supabase, currentBusinessUnitId } = await createServerClientWithBU();
-    const body = await request.json();
-
-    // Check authentication
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    if (!currentBusinessUnitId) {
-      return NextResponse.json({ error: "Business unit context required" }, { status: 400 });
-    }
-
-    // Get user's company
-    const { data: userData } = await supabase
-      .from("users")
-      .select("company_id")
-      .eq("id", user.id)
-      .single();
-
-    if (!userData?.company_id) {
-      return NextResponse.json({ error: "User company not found" }, { status: 400 });
-    }
-
-    // Calculate totals
-    const lineItems = (body.lineItems || []) as CreateInvoiceRequest["lineItems"];
-    let subtotal = 0;
-    let totalDiscount = 0;
-    let totalTax = 0;
-
-    const processedItems = lineItems.map((item, index) => {
-      const quantity = Number(item.quantity);
-      const rate = Number(item.unitPrice);
-      const discountPercent = Number(item.discount || 0);
-      const taxPercent = Number(item.taxRate || 0);
-
-      const itemTotal = quantity * rate;
-      const discountAmount = (itemTotal * discountPercent) / 100;
-      const taxableAmount = itemTotal - discountAmount;
-      const taxAmount = (taxableAmount * taxPercent) / 100;
-      const lineTotal = taxableAmount + taxAmount;
-
-      subtotal += itemTotal;
-      totalDiscount += discountAmount;
-      totalTax += taxAmount;
-
-      return {
-        company_id: userData.company_id,
-        item_id: item.itemId,
-        item_description: item.description || "",
-        quantity,
-        uom_id: item.uomId,
-        pricing_tier: item.pricingTier || null,
-        pricing_tier_name: item.pricingTierName || null,
-        rate,
-        discount_percent: discountPercent,
-        discount_amount: discountAmount,
-        tax_percent: taxPercent,
-        tax_amount: taxAmount,
-        line_total: lineTotal,
-        sort_order: index,
-        created_by: user.id,
-        updated_by: user.id,
-      };
+    const context = await requireTransactionEntryContext(RESOURCES.SALES_INVOICES, "create");
+    if ("status" in context) return context;
+    const payload = await readTransactionEntryPayload(request, {
+      keys: INVOICE_ENTRY_KEYS,
+      lineKey: "lineItems",
+      lineKeys: INVOICE_LINE_KEYS,
+      requireLines: true,
+      forbiddenKeys: ["invoiceNumber", "invoiceCode"],
     });
-
-    const totalAmount = subtotal - totalDiscount + totalTax;
-
-    // business_unit_id from JWT - set by auth hook
-    // Create invoice
-    const { data: invoice, error: invoiceError } = await supabase
-      .from("sales_invoices")
-      .insert({
-        company_id: userData.company_id,
-        business_unit_id: currentBusinessUnitId,
-        customer_id: body.customerId,
-        warehouse_id: body.warehouseId || null,
-        custom_fields: body.locationId ? { locationId: body.locationId } : null,
-        sales_order_id: body.salesOrderId,
-        invoice_date: body.invoiceDate,
-        due_date: body.dueDate,
-        status: "draft",
-        subtotal,
-        discount_amount: totalDiscount,
-        tax_amount: totalTax,
-        total_amount: totalAmount,
-        amount_paid: 0,
-        amount_due: totalAmount,
-        billing_address_line1: body.billingAddress,
-        billing_city: body.billingCity,
-        billing_state: body.billingState,
-        billing_postal_code: body.billingPostalCode,
-        billing_country: body.billingCountry,
-        payment_terms: body.paymentTerms,
-        notes: body.notes,
-        primary_employee_id: body.primaryEmployeeId,
-        commission_total: 0,
-        commission_split_count: 0,
-        created_by: user.id,
-        updated_by: user.id,
-      })
-      .select()
-      .single();
-
-    if (invoiceError) {
-      return NextResponse.json(
-        { error: invoiceError.message || "Failed to create invoice" },
-        { status: 500 }
-      );
-    }
-
-    // Create invoice items
-    const itemsToInsert = processedItems.map((item) => ({
-      ...item,
-      invoice_id: invoice.id,
-    }));
-
-    const { error: itemsError } = await supabase.from("sales_invoice_items").insert(itemsToInsert);
-
-    if (itemsError) {
-      // Rollback: delete the invoice
-      await supabase.from("sales_invoices").delete().eq("id", invoice.id);
-      return NextResponse.json(
-        { error: itemsError.message || "Failed to create invoice items" },
-        { status: 500 }
-      );
-    }
-
-    // Calculate commission for the invoice (if employee is assigned)
-    try {
-      const commissionResult = await calculateInvoiceCommission(invoice.id, body.primaryEmployeeId);
-
-      if (!commissionResult.success) {
-      }
-    } catch {
-      // Don't fail invoice creation if commission calculation fails
-    }
-
-    return NextResponse.json(
-      {
-        id: invoice.id,
-        invoiceNumber: invoice.invoice_code,
-      },
-      { status: 201 }
-    );
-  } catch {
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    if (payload instanceof NextResponse) return payload;
+    const { supabase, companyId, currentBusinessUnitId, userId } = context;
+    const { data, error } = await supabase.rpc("save_sales_invoice_transaction", {
+      p_company_id: companyId,
+      p_business_unit_id: currentBusinessUnitId,
+      p_user_id: userId,
+      p_payload: payload,
+    });
+    if (error || !data)
+      return unexpectedTransactionEntryErrorResponse("Failed to save sales_invoices", error);
+    recordTransactionEntryActivity(data);
+    return NextResponse.json(data, { status: 201 });
+  } catch (error) {
+    return unexpectedTransactionEntryErrorResponse("Failed to save sales_invoices", error);
   }
 }
 
@@ -398,4 +340,5 @@ export const POST = withActivityLogging(POSTHandler, {
   action: "create",
   resourceType: "invoices",
   route: "/api/invoices",
+  captureRequestBody: false,
 });

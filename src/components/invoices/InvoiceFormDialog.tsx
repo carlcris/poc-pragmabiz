@@ -5,6 +5,7 @@ import type { FieldErrors, Path } from "react-hook-form";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslations } from "next-intl";
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { Calculator, Pencil, Plus, Trash2 } from "lucide-react";
 import { z } from "zod";
 import { toast } from "sonner";
@@ -55,18 +56,13 @@ interface InvoiceFormDialogProps {
 
 export function InvoiceFormDialog({ open, onOpenChange, invoice }: InvoiceFormDialogProps) {
   const t = useTranslations("invoiceForm");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const isEditMode = !!invoice;
   const { formatCurrency } = useCurrency();
   const invoiceFormSchema = createInvoiceFormSchema((key) => t(key));
   type InvoiceFormInput = z.input<typeof invoiceFormSchema>;
-  const createMutation = useCreateInvoice({
-    success: t("createSuccess"),
-    error: t("createError"),
-  });
-  const updateMutation = useUpdateInvoice({
-    success: t("updateSuccess"),
-    error: t("updateError"),
-  });
+  const createMutation = useCreateInvoice();
+  const updateMutation = useUpdateInvoice();
   const [customerSearch, setCustomerSearch] = useState("");
   const [warehouseSearch, setWarehouseSearch] = useState("");
   const debouncedCustomerSearch = useDebouncedValue(customerSearch.trim());
@@ -178,6 +174,8 @@ export function InvoiceFormDialog({ open, onOpenChange, invoice }: InvoiceFormDi
           unitPrice: item.unitPrice,
           uomId: item.uomId,
           uomCode: item.uomCode || "",
+          pricingTier: item.pricingTier,
+          pricingTierName: item.pricingTierName,
           discount: item.discount,
           taxRate: item.taxRate,
           lineTotal: item.lineTotal,
@@ -223,16 +221,14 @@ export function InvoiceFormDialog({ open, onOpenChange, invoice }: InvoiceFormDi
         dueDate: parsed.dueDate,
         lineItems: lineItems.map((item) => ({
           itemId: item.itemId,
-          itemCode: item.itemCode || "",
-          itemName: item.itemName || "",
           description: item.description,
           quantity: item.quantity,
           uomId: item.uomId,
-          uomCode: item.uomCode || "",
+          pricingTier: item.pricingTier || undefined,
+          pricingTierName: item.pricingTierName || undefined,
           unitPrice: item.unitPrice,
           discount: item.discount,
           taxRate: item.taxRate,
-          lineTotal: item.lineTotal,
         })),
         paymentTerms: parsed.terms,
         notes: parsed.notes,
@@ -261,7 +257,6 @@ export function InvoiceFormDialog({ open, onOpenChange, invoice }: InvoiceFormDi
 
         await createMutation.mutateAsync({
           ...apiRequest,
-          companyId: selectedCustomer.companyId,
           billingAddress: selectedCustomer.billingAddress,
           billingCity: selectedCustomer.billingCity,
           billingState: selectedCustomer.billingState,
@@ -269,8 +264,14 @@ export function InvoiceFormDialog({ open, onOpenChange, invoice }: InvoiceFormDi
           billingCountry: selectedCustomer.billingCountry,
         });
       }
+      toast.success(t(isEditMode ? "updateSuccess" : "createSuccess"));
       onOpenChange(false);
-    } catch {}
+    } catch (error) {
+      toast.error(
+        getTransactionEntryErrorMessage(error, tEntryErrors) ??
+          t(isEditMode ? "updateError" : "createError")
+      );
+    }
   };
 
   const handleInvalidSubmit = (errors: FieldErrors<InvoiceFormInput>) => {

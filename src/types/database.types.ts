@@ -11942,6 +11942,20 @@ export type Database = {
         Args: { p_frame_job_order_id: string };
         Returns: string;
       };
+      assert_active_transaction_items: {
+        Args: { p_company_id: string; p_item_ids: string[] };
+        Returns: undefined;
+      };
+      assert_transaction_entry_context: {
+        Args: {
+          p_action: string;
+          p_business_unit_id: string;
+          p_company_id: string;
+          p_resource: string;
+          p_user_id: string;
+        };
+        Returns: undefined;
+      };
       assign_user_role_to_business_unit: {
         Args: {
           p_actor_user_id: string;
@@ -12006,6 +12020,15 @@ export type Database = {
           p_waiver_paths?: Json;
         };
         Returns: undefined;
+      };
+      checkout_pos_transaction: {
+        Args: {
+          p_business_unit_id: string;
+          p_company_id: string;
+          p_payload: Json;
+          p_user_id: string;
+        };
+        Returns: Json;
       };
       claim_pick_list_item: {
         Args: {
@@ -12335,6 +12358,17 @@ export type Database = {
           adjustment_id: string;
           status: string;
         }[];
+      };
+      create_stock_entry_transaction: {
+        Args: {
+          p_business_unit_id: string;
+          p_company_id: string;
+          p_payload: Json;
+          p_pos_transaction_id?: string;
+          p_user_id: string;
+          p_van_invoice_id?: string;
+        };
+        Returns: Json;
       };
       create_stock_request_draft: {
         Args: {
@@ -12817,6 +12851,7 @@ export type Database = {
           p_business_unit_id?: string;
           p_category_id?: string;
           p_company_id: string;
+          p_is_active?: boolean;
           p_item_type?: string;
           p_search?: string;
           p_status?: string;
@@ -12830,6 +12865,7 @@ export type Database = {
           p_category_id?: string;
           p_company_id: string;
           p_include_transit?: boolean;
+          p_is_active?: boolean;
           p_item_type?: string;
           p_limit?: number;
           p_page?: number;
@@ -12871,6 +12907,7 @@ export type Database = {
           p_business_unit_id?: string;
           p_category_id?: string;
           p_company_id: string;
+          p_is_active?: boolean;
           p_item_type?: string;
           p_search?: string;
           p_status?: string;
@@ -13667,6 +13704,15 @@ export type Database = {
           name: string;
         }[];
       };
+      process_van_sale_transaction: {
+        Args: {
+          p_business_unit_id: string;
+          p_company_id: string;
+          p_payload: Json;
+          p_user_id: string;
+        };
+        Returns: Json;
+      };
       recalculate_sales_order_linked_quotation_statuses: {
         Args: { p_sales_order_id: string };
         Returns: undefined;
@@ -13872,6 +13918,10 @@ export type Database = {
         };
         Returns: undefined;
       };
+      sales_order_selection_item_ids: {
+        Args: { p_company_id: string; p_items: Json };
+        Returns: string[];
+      };
       save_grn_receiving: {
         Args: {
           p_company_id: string;
@@ -13880,6 +13930,16 @@ export type Database = {
           p_user_id: string;
         };
         Returns: undefined;
+      };
+      save_purchase_order_transaction: {
+        Args: {
+          p_business_unit_id: string;
+          p_company_id: string;
+          p_payload?: Json;
+          p_purchase_order_id?: string;
+          p_user_id: string;
+        };
+        Returns: Json;
       };
       save_role_permissions: {
         Args: {
@@ -13890,6 +13950,16 @@ export type Database = {
           p_role_id: string;
         };
         Returns: undefined;
+      };
+      save_sales_invoice_transaction: {
+        Args: {
+          p_business_unit_id: string;
+          p_company_id: string;
+          p_invoice_id?: string;
+          p_payload?: Json;
+          p_user_id: string;
+        };
+        Returns: Json;
       };
       save_sales_order_item_frame_sizes: {
         Args: {
@@ -14069,6 +14139,10 @@ export type Database = {
       sync_reorder_alert_notifications_internal: {
         Args: { p_company_id: string; p_item_ids?: string[] };
         Returns: number;
+      };
+      transaction_payload_item_ids: {
+        Args: { p_payload: Json };
+        Returns: string[];
       };
       unacknowledge_reorder_alerts: {
         Args: {

@@ -1,5 +1,6 @@
 "use client";
 
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -95,6 +96,7 @@ const getLinesSignature = (lines: DocumentFormLine[]) =>
 
 export function StockRequisitionEditor({ stockRequisition }: StockRequisitionEditorProps) {
   const t = useTranslations("stockRequisitionPage");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const tValidation = useTranslations("stockRequisitionValidation");
   const locale = useLocale();
   const router = useRouter();
@@ -242,6 +244,12 @@ export function StockRequisitionEditor({ stockRequisition }: StockRequisitionEdi
         router.push(`/purchasing/stock-requisitions/${created.id}`);
       }
     } catch (error) {
+      const itemError = getTransactionEntryErrorMessage(error, tEntryErrors);
+      if (itemError) {
+        setLinesError(itemError);
+        itemTriggerRef.current?.focus();
+        return;
+      }
       switch (getApiErrorCode(error, STOCK_REQUISITION_SAVE_ERROR_CODES)) {
         case "STOCK_REQUISITION_DUPLICATE_PACK":
           setLinesError(t("duplicatePackSaveError"));

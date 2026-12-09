@@ -1,11 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
+import type { ItemInventoryRow } from "@/types/item-inventory";
 import ItemsPage from "./page";
 const mocks = vi.hoisted(() => ({
   fetching: false,
   allowed: true,
+  canEdit: false,
   isTableLayout: false as boolean | undefined,
+  itemStatus: "normal" as ItemInventoryRow["status"],
   effects: [] as Array<() => void | (() => void)>,
   inventoryPreviewUnit: null as { displayLabel: string; qtyPerUnit: number } | null,
   quantities: { onHand: 8, allocated: 2, putawayQty: 1, inTransitCompanyQty: 0, available: 6 },
@@ -46,7 +49,7 @@ vi.mock("@/hooks/useInventoryItems", () => ({
           ...mocks.quantities,
           inventoryPreviewUnit: mocks.inventoryPreviewUnit,
           reorderPoint: 3,
-          status: "normal",
+          status: mocks.itemStatus,
         },
       ],
       pagination: { page: 1, limit: 10, total: 1, totalPages: 1 },
@@ -56,7 +59,7 @@ vi.mock("@/hooks/useInventoryItems", () => ({
   }),
 }));
 vi.mock("@/hooks/useItems", () => ({
-  useDeleteItem: () => ({}),
+  useSetItemActivation: () => ({ isPending: false }),
   useItemsStats: () => ({
     data: {
       statistics: {
@@ -74,9 +77,7 @@ vi.mock("@/components/permissions/ProtectedRoute", () => ({
   ProtectedRoute: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("@/components/permissions/PermissionGuard", () => ({
-  AnyPermissionGuard: () => null,
-  EditGuard: () => null,
-  DeleteGuard: () => null,
+  EditGuard: ({ children }: { children: ReactNode }) => (mocks.canEdit ? children : null),
 }));
 vi.mock("@/components/warehouses/WarehouseSelect", () => ({ WarehouseSelect: () => null }));
 vi.mock("@/components/items/ItemCategorySelect", () => ({ ItemCategorySelect: () => null }));
@@ -85,7 +86,9 @@ beforeEach(() => {
   mocks.effects = [];
   mocks.fetching = false;
   mocks.allowed = true;
+  mocks.canEdit = false;
   mocks.isTableLayout = false;
+  mocks.itemStatus = "normal";
   mocks.inventoryPreviewUnit = null;
   mocks.quantities = {
     onHand: 8,
@@ -137,6 +140,23 @@ it("keeps the table and inline filters from md up", () => {
   expect(html).not.toContain('id="inventory-item-filters"');
   expect(html).toContain("md:min-h-96");
 });
+
+it.each([true, false])(
+  "offers actions for inactive rows only to editors (table layout: %s)",
+  (isTableLayout) => {
+    mocks.isTableLayout = isTableLayout;
+    mocks.itemStatus = "discontinued";
+
+    const readOnly = renderToStaticMarkup(<ItemsPage />);
+    expect(readOnly).toContain("Existing inventory row");
+    expect(readOnly).toContain(">inactive</span>");
+    expect(readOnly).not.toContain('aria-label="moreActions"');
+
+    mocks.canEdit = true;
+    const editable = renderToStaticMarkup(<ItemsPage />);
+    expect(editable).toContain('aria-label="moreActions"');
+  }
+);
 
 it.each([true, false])(
   "exposes both stock quantities as dialog buttons (table layout: %s)",

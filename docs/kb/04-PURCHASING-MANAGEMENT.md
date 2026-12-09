@@ -591,22 +591,31 @@ Create purchase order.
 
 **Permissions**: `create` on `purchase_orders`
 
+Creation and draft replacement use `save_purchase_order_transaction`; header, line, and total
+changes commit together. All submitted items must be active, including an item deactivated after
+the form loaded. Inactive/unavailable selections return safe `409` codes
+`TRANSACTION_ITEM_INACTIVE` / `TRANSACTION_ITEM_UNAVAILABLE` before any changes commit. Existing
+purchase-order history remains readable. Draft edits require `edit` permission and a draft row lock.
+
 **Request**:
 
 ```json
 {
-  "supplier_id": "uuid",
-  "load_list_id": "uuid", // Optional
-  "order_date": "2025-06-14",
-  "expected_delivery_date": "2025-06-21",
-  "lines": [
+  "supplierId": "uuid",
+  "orderDate": "2026-12-08",
+  "expectedDeliveryDate": "2026-12-15",
+  "items": [
     {
-      "item_id": "uuid",
+      "itemId": "uuid",
       "quantity": 100,
-      "unit_id": "uuid",
-      "unit_price": 8.5
+      "uomId": "uuid",
+      "rate": 8.5,
+      "discountPercent": 0,
+      "taxPercent": 0
     }
-  ]
+  ],
+  "discountAmount": 0,
+  "taxAmount": 0
 }
 ```
 

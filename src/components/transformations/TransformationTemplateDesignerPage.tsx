@@ -1,5 +1,6 @@
 "use client";
 
+import { getTransactionEntryErrorMessage } from "@/lib/transaction-entry-error-message";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -507,6 +508,7 @@ const wrapSvgText = (text: string, maxCharsPerLine: number, maxLines: number): s
 export function TransformationTemplateDesignerPage() {
   const router = useRouter();
   const t = useTranslations("transformation");
+  const tEntryErrors = useTranslations("transactionEntryErrors");
   const { formatCurrency } = useCurrency();
   const createTemplate = useCreateTransformationTemplate();
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -566,6 +568,7 @@ export function TransformationTemplateDesignerPage() {
       search: sliceItemSearch || undefined,
       page: 1,
       limit: 5,
+      isActive: true,
     },
     {
       enabled: Boolean(warehouseId),
@@ -1621,6 +1624,11 @@ export function TransformationTemplateDesignerPage() {
       await createTemplate.mutateAsync(payload);
       router.push("/manufacturing/transformations/templates");
     } catch (error) {
+      const itemError = getTransactionEntryErrorMessage(error, tEntryErrors);
+      if (itemError) {
+        setErrorMessage(itemError);
+        return;
+      }
       if (getApiErrorCode(error, ADDITIONAL_OUTPUT_IMAGE_SAVE_ERROR_CODES)) {
         setErrorMessage(t("additionalOutputImageUnavailable"));
         return;

@@ -80,15 +80,14 @@ export interface Invoice {
   updatedAt: string;
 }
 
-export interface CreateInvoiceRequest {
-  companyId: string;
+export type CreateInvoiceRequest = {
   customerId: string;
   warehouseId?: string;
   locationId?: string;
   salesOrderId?: string;
   invoiceDate: string;
   dueDate: string;
-  lineItems: Omit<InvoiceLineItem, "id" | "lineTotal">[];
+  lineItems: Omit<InvoiceLineItem, "id" | "itemCode" | "itemName" | "uomCode" | "lineTotal">[];
   billingAddress: string;
   billingCity: string;
   billingState: string;
@@ -99,16 +98,14 @@ export interface CreateInvoiceRequest {
 
   // Sales agent(s) assignment
   primaryEmployeeId?: string;
-  commissionSplits?: Array<{
-    employeeId: string;
-    commissionSplitPercentage: number;
-  }>;
-}
+};
 
-export interface UpdateInvoiceRequest extends Partial<CreateInvoiceRequest> {
-  status?: InvoiceStatus;
-  amountPaid?: number;
-}
+export type UpdateInvoiceRequest = Partial<
+  Omit<CreateInvoiceRequest, "salesOrderId" | "primaryEmployeeId">
+>;
+
+export type CreateInvoiceResponse = { id: string; invoiceNumber: string };
+export type UpdateInvoiceResponse = { success: true };
 
 export interface InvoiceFilters {
   search?: string;

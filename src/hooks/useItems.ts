@@ -3,14 +3,21 @@ import { itemsApi } from "@/lib/api/items";
 import {
   ITEMS_QUERY_KEY,
   ITEMS_STATS_QUERY_KEY,
+  ITEMS_STOCK_QUERY_KEY,
+  ITEM_LOCATIONS_QUERY_KEY,
   EXPIRED_BATCHES_REPORT_QUERY_KEY,
-  STOCK_IN_TRANSIT_QUERY_KEY,
+  REORDER_ALERTS_QUERY_KEY,
+  REORDER_STATISTICS_QUERY_KEY,
+  NOTIFICATIONS_QUERY_KEY,
+  VAN_ITEMS_QUERY_KEY,
 } from "@/hooks/queryKeys";
 import { useRealtimeDomainInvalidation } from "@/hooks/useRealtimeDomainInvalidation";
+import { TRANSFORMATION_ADDITIONAL_OUTPUT_ITEMS_QUERY_KEY } from "@/hooks/useTransformationAdditionalOutputItems";
 import type {
   Item,
   CreateItemRequest,
   UpdateItemRequest,
+  UpdateItemActivationRequest,
   ItemFilters,
   UpsertItemCustomFieldRequest,
   ItemResponse,
@@ -20,11 +27,33 @@ import type { ItemWithStock } from "@/app/api/items/route";
 const ITEM_UNIT_OPTIONS_QUERY_KEY = "item-unit-options";
 const LOOKUP_MAX_LIMIT = 50;
 
+const invalidateItemCatalog = (queryClient: ReturnType<typeof useQueryClient>) =>
+  Promise.all([
+    queryClient.invalidateQueries({ queryKey: [ITEMS_QUERY_KEY] }),
+    queryClient.invalidateQueries({ queryKey: [ITEMS_STATS_QUERY_KEY] }),
+  ]);
+
 const invalidateInventoryQueries = (queryClient: ReturnType<typeof useQueryClient>) => {
-  queryClient.invalidateQueries({ queryKey: [ITEMS_QUERY_KEY] });
-  queryClient.invalidateQueries({ queryKey: [ITEMS_STATS_QUERY_KEY] });
-  queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
+  void invalidateItemCatalog(queryClient);
+  void queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
 };
+
+const invalidateItemActivationDependents = (
+  queryClient: ReturnType<typeof useQueryClient>,
+  itemId: string
+) =>
+  Promise.all([
+    queryClient.invalidateQueries({ queryKey: [ITEMS_STOCK_QUERY_KEY] }),
+    queryClient.invalidateQueries({ queryKey: [REORDER_ALERTS_QUERY_KEY] }),
+    queryClient.invalidateQueries({ queryKey: [REORDER_STATISTICS_QUERY_KEY] }),
+    queryClient.invalidateQueries({ queryKey: [NOTIFICATIONS_QUERY_KEY] }),
+    queryClient.invalidateQueries({ queryKey: [VAN_ITEMS_QUERY_KEY] }),
+    queryClient.invalidateQueries({ queryKey: [TRANSFORMATION_ADDITIONAL_OUTPUT_ITEMS_QUERY_KEY] }),
+    queryClient.invalidateQueries({
+      queryKey: [ITEM_LOCATIONS_QUERY_KEY, itemId],
+      predicate: ({ queryKey }) => queryKey[3] === "move-batches",
+    }),
+  ]);
 
 export interface ItemsFilters extends ItemFilters {
   warehouseId?: string;
@@ -119,6 +148,9 @@ export function useItems(filters?: ItemsQueryOptions) {
         if (normalizedFilters.status && normalizedFilters.status !== "all")
           params.append("status", normalizedFilters.status);
         if (normalizedFilters.itemType) params.append("itemType", normalizedFilters.itemType);
+        if (normalizedFilters.isActive !== undefined) {
+          params.append("isActive", String(normalizedFilters.isActive));
+        }
         if (includeStats) params.append("includeStats", "true");
         if (normalizedFilters.page) params.append("page", normalizedFilters.page.toString());
         if (normalizedFilters.limit) params.append("limit", normalizedFilters.limit.toString());
@@ -229,9 +261,25 @@ export function useUpdateItem() {
     onSuccess: (result, variables) => {
       queryClient.setQueryData([ITEMS_QUERY_KEY, variables.id], result);
       invalidateInventoryQueries(queryClient);
-      queryClient.invalidateQueries({ queryKey: [ITEMS_QUERY_KEY, variables.id] });
       queryClient.invalidateQueries({ queryKey: [ITEM_UNIT_OPTIONS_QUERY_KEY, variables.id] });
+      if (variables.data.isActive !== undefined) {
+        void invalidateItemActivationDependents(queryClient, variables.id);
+      }
     },
+  });
+}
+
+export function useSetItemActivation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, isActive }: { id: string } & UpdateItemActivationRequest) =>
+      itemsApi.setItemActivation(id, { isActive }),
+    onSuccess: (_result, { id }) =>
+      Promise.all([
+        invalidateItemCatalog(queryClient),
+        invalidateItemActivationDependents(queryClient, id),
+      ]),
   });
 }
 
@@ -277,18 +325,6 @@ export function useDeleteItemCustomField() {
       updateItemCustomFieldsCache(queryClient, variables.id, result.data.customFields);
       invalidateInventoryQueries(queryClient);
       queryClient.invalidateQueries({ queryKey: [ITEMS_QUERY_KEY, variables.id] });
-    },
-  });
-}
-
-export function useDeleteItem() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (id: string) => itemsApi.deleteItem(id),
-    onSuccess: () => {
-      invalidateInventoryQueries(queryClient);
-      queryClient.invalidateQueries({ queryKey: [STOCK_IN_TRANSIT_QUERY_KEY] });
     },
   });
 }

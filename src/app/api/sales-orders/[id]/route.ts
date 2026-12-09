@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import {
   getLineManufacturingStatus,
   type LineManufacturingContext,
@@ -509,6 +510,8 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
       p_notes: updateData.notes,
       p_items: updateData.lineItems,
     });
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(updateError);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (updateError) {
       console.error("Failed to update sales order transaction", {

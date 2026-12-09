@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { NextRequest, NextResponse } from "next/server";
 import { requireDeliveryNoteReceivingAccess } from "@/lib/delivery-notes/permissions";
@@ -79,6 +80,8 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
       p_exception_id: exceptionId,
       p_notes: body.notes || null,
     });
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(error);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (error) {
       console.error("Error accepting delivery note receiving exception:", error);

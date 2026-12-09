@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { NextRequest, NextResponse } from "next/server";
@@ -252,6 +253,8 @@ async function POSTHandler(request: NextRequest) {
         p_reference_id: data.referenceId ?? null,
       }
     );
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(createError);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (createError) {
       console.error("Failed to create transformation order transaction", {

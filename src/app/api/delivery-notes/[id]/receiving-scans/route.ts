@@ -1,3 +1,4 @@
+import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { NextRequest, NextResponse } from "next/server";
 import type { DeliveryNoteReceivingScanErrorCode } from "@/types/delivery-note";
@@ -137,6 +138,8 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
       p_batch_number: identity.batchNumber,
       p_location_id: identity.locationId,
     });
+    const transactionEntryFailure = knownTransactionEntryErrorResponse(error);
+    if (transactionEntryFailure) return transactionEntryFailure;
 
     if (error) {
       console.error("Error recording delivery note receiving scan:", error);
