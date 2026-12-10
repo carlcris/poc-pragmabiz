@@ -1504,9 +1504,17 @@ constraint before saving the header and all lines. A failure leaves no partial h
 changes.
 
 Delivery-note availability and creation aggregate stock across all active warehouses in the
-fulfilling business unit. The database allocates whole requested units by FIFO batch/location source,
-splits the request into one delivery note per source warehouse, reserves each source atomically, and
-creates warehouse-specific pick lists. Capacity is calculated independently for each source as
+fulfilling business unit. Delivery-note creation orders usable batch/location sources across those
+warehouses by original receipt date, allocates the requested quantity in FIFO order, then groups the
+selected quantities into one delivery note per source warehouse. Depleted, fully reserved, and
+below-one-unit sources cannot determine warehouse priority. A warehouse's newer batches cannot take
+priority over older usable batches in another warehouse. Multiple selected request lines for the
+same item share the remaining source capacity within that creation operation.
+
+Delivery-note creation atomically reserves warehouse quantities. Exact batch/rack reservations are
+created later with the warehouse-specific pick lists, using the eligible FIFO sources available in
+the assigned warehouse at that time; an automatic delivery-note line does not freeze a particular
+batch before picking allocation. Capacity is calculated independently for each source as
 `floor(available base quantity / qty_per_unit)`, so an incomplete remainder is never combined with
 another source to form one requested unit. Insufficient total capacity rolls the operation back
 without delivery notes or partial reservations.
@@ -1537,7 +1545,8 @@ as an alternative-source warning and requires explicit confirmation; a wrong ite
 unit, policy location, inactive/non-pickable rack, or unavailable source is never overrideable.
 
 The web Pick List detail dialog loads its scoped detail record separately from the bounded list and
-shows the pick location on every line: warehouse code, rack code, batch code, and location SKU.
+shows the pick location on every line: warehouse code, a names-only location path such as
+`Rack 06 / RIGHT`, batch code, and location SKU.
 Picking quantities and workflow transitions are read-only on the web because picking is performed
 in the mobile app; only the reason and action for cancelling an open pick list remain available.
 

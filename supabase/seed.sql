@@ -6388,3 +6388,286 @@ DROP TABLE IF EXISTS public.wood_moulding_import;
 
 END;
 $wood_moulding_import$;
+
+-- ============================================================================
+-- SEED DATA: PM301MR000 Cross-Warehouse FIFO Reproduction
+-- ============================================================================
+-- Stock only: requests, delivery notes, pick lists, and reservations are created
+-- by later workflow tests. Keep the depleted Z551 placement: its old receipt
+-- date reproduces the warehouse-ranking regression without adding usable stock.
+DO $stock_request_fifo_batches$
+DECLARE
+  v_company_id CONSTANT UUID := '1e10e2dd-655e-41e0-a508-edfd660a9bcf';
+  v_warehouse_a_id CONSTANT UUID := 'b4dd7da9-4a6f-418c-98b4-6a05520eb6c5';
+  v_warehouse_b_id CONSTANT UUID := 'a2b20002-0000-4000-8000-000000000002';
+  v_item_id UUID;
+BEGIN
+  SELECT item.id
+  INTO v_item_id
+  FROM public.items item
+  JOIN public.units_of_measure base_unit ON base_unit.id = item.uom_id
+  WHERE item.company_id = v_company_id
+    AND item.item_code = 'PM301MR000'
+    AND item.deleted_at IS NULL
+    AND item.is_active IS TRUE
+    AND item.track_batch IS TRUE
+    AND base_unit.code = 'STICK'
+  FOR UPDATE OF item;
+
+  IF v_item_id IS NULL OR NOT EXISTS (
+    SELECT 1
+    FROM public.item_unit_options unit_option
+    JOIN public.units_of_measure unit ON unit.id = unit_option.uom_id
+    WHERE unit_option.company_id = v_company_id
+      AND unit_option.item_id = v_item_id
+      AND unit_option.deleted_at IS NULL
+      AND unit_option.is_active IS TRUE
+      AND unit_option.qty_per_unit = 72
+      AND unit.code = 'BOX'
+  ) THEN
+    RAISE EXCEPTION 'PM301MR000 FIFO seed requires its active STICK item and BOX (72) option';
+  END IF;
+
+  IF (
+    SELECT COUNT(*)
+    FROM public.warehouses warehouse
+    WHERE warehouse.company_id = v_company_id
+      AND warehouse.id IN (v_warehouse_a_id, v_warehouse_b_id)
+      AND warehouse.business_unit_id = 'd69c52d5-6755-4e28-87e3-24c680a5897b'
+      AND warehouse.is_active IS TRUE
+      AND warehouse.deleted_at IS NULL
+  ) <> 2 THEN
+    RAISE EXCEPTION 'PM301MR000 FIFO seed requires both active Main-Bulacan warehouses';
+  END IF;
+
+  PERFORM stock.id
+  FROM public.item_warehouse stock
+  WHERE stock.company_id = v_company_id
+    AND stock.item_id = v_item_id
+    AND stock.warehouse_id IN (v_warehouse_a_id, v_warehouse_b_id)
+  ORDER BY stock.id
+  FOR UPDATE;
+
+  IF EXISTS (
+    SELECT 1 FROM public.inventory_reservations reservation
+    WHERE reservation.company_id = v_company_id
+      AND reservation.item_id = v_item_id
+      AND reservation.warehouse_id IN (v_warehouse_a_id, v_warehouse_b_id)
+      AND reservation.deleted_at IS NULL
+      AND reservation.active_quantity_base > 0
+  ) OR EXISTS (
+    SELECT 1 FROM public.item_warehouse stock
+    WHERE stock.company_id = v_company_id
+      AND stock.item_id = v_item_id
+      AND stock.warehouse_id IN (v_warehouse_a_id, v_warehouse_b_id)
+      AND (stock.reserved_stock > 0 OR stock.putaway_qty > 0)
+  ) OR EXISTS (
+    SELECT 1 FROM public.item_batches batch
+    WHERE batch.company_id = v_company_id
+      AND batch.item_id = v_item_id
+      AND batch.warehouse_id IN (v_warehouse_a_id, v_warehouse_b_id)
+      AND batch.qty_reserved > 0
+  ) OR EXISTS (
+    SELECT 1 FROM public.item_batch_locations stock
+    WHERE stock.company_id = v_company_id
+      AND stock.item_id = v_item_id
+      AND stock.warehouse_id IN (v_warehouse_a_id, v_warehouse_b_id)
+      AND stock.qty_reserved > 0
+  ) THEN
+    RAISE EXCEPTION 'PM301MR000 FIFO seed cannot replace committed or pending-putaway stock';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.item_batches batch
+    WHERE batch.company_id = v_company_id
+      AND batch.item_id = v_item_id
+      AND batch.warehouse_id IN (v_warehouse_a_id, v_warehouse_b_id)
+      AND batch.deleted_at IS NULL
+      AND NOT (
+        (batch.warehouse_id = v_warehouse_a_id
+          AND batch.batch_code IN ('OPENING-BAL', 'Z603', 'Z604', 'Z616', 'Z641', 'Z676', 'Z684'))
+        OR (batch.warehouse_id = v_warehouse_b_id
+          AND batch.batch_code IN ('OPENING-BAL', 'Z551', 'Z652'))
+      )
+  ) THEN
+    RAISE EXCEPTION 'PM301MR000 FIFO seed cannot replace unrelated batches';
+  END IF;
+
+  -- Trusted seed addresses mirror the source labels. The location-code trigger
+  -- explicitly allows fixture codes for postgres; batch-location SKUs are omitted
+  -- below so their normal database trigger still owns scan-code generation.
+  INSERT INTO public.warehouse_locations (
+    company_id, warehouse_id, code, name, location_type,
+    is_storable, is_pickable, is_active
+  ) VALUES
+    (v_company_id, v_warehouse_a_id, 'Rack06', 'Rack 06', 'rack', TRUE, TRUE, TRUE),
+    (v_company_id, v_warehouse_a_id, 'Rack07', 'Rack 07', 'rack', TRUE, TRUE, TRUE),
+    (v_company_id, v_warehouse_a_id, 'Z02', 'Zone 16', 'zone', TRUE, TRUE, TRUE),
+    (v_company_id, v_warehouse_b_id, 'Rack19', 'Rack 19', 'rack', TRUE, TRUE, TRUE)
+  ON CONFLICT (company_id, warehouse_id, code) DO NOTHING;
+
+  WITH child_locations(warehouse_id, parent_code, code, name) AS (
+    VALUES
+      (v_warehouse_a_id, 'Rack06', 'Rack06-B02', 'RIGHT'),
+      (v_warehouse_a_id, 'Rack07', 'Rack07-B01', 'LEFT'),
+      (v_warehouse_b_id, 'Rack19', 'Rack19-B01', 'LEFT')
+  )
+  INSERT INTO public.warehouse_locations (
+    company_id, warehouse_id, parent_id, code, name, location_type,
+    is_storable, is_pickable, is_active
+  )
+  SELECT v_company_id, child.warehouse_id, parent.id, child.code, child.name,
+    'bin', TRUE, TRUE, TRUE
+  FROM child_locations child
+  JOIN public.warehouse_locations parent
+    ON parent.company_id = v_company_id
+   AND parent.warehouse_id = child.warehouse_id
+   AND parent.code = child.parent_code
+   AND parent.deleted_at IS NULL
+  ON CONFLICT (company_id, warehouse_id, code) DO NOTHING;
+
+  IF (
+    WITH expected_locations(warehouse_id, code, name, location_type, parent_code) AS (
+      VALUES
+        (v_warehouse_a_id, 'Rack06', 'Rack 06', 'rack', NULL::TEXT),
+        (v_warehouse_a_id, 'Rack06-B02', 'RIGHT', 'bin', 'Rack06'),
+        (v_warehouse_a_id, 'Rack07', 'Rack 07', 'rack', NULL::TEXT),
+        (v_warehouse_a_id, 'Rack07-B01', 'LEFT', 'bin', 'Rack07'),
+        (v_warehouse_a_id, 'Z02', 'Zone 16', 'zone', NULL::TEXT),
+        (v_warehouse_b_id, 'Rack19', 'Rack 19', 'rack', NULL::TEXT),
+        (v_warehouse_b_id, 'Rack19-B01', 'LEFT', 'bin', 'Rack19')
+    )
+    SELECT COUNT(*)
+    FROM expected_locations expected
+    JOIN public.warehouse_locations location
+      ON location.company_id = v_company_id
+     AND location.warehouse_id = expected.warehouse_id
+     AND location.code = expected.code
+    LEFT JOIN public.warehouse_locations parent ON parent.id = location.parent_id
+    WHERE location.name = expected.name
+      AND location.location_type = expected.location_type
+      AND parent.code IS NOT DISTINCT FROM expected.parent_code
+      AND location.is_active IS TRUE
+      AND location.is_storable IS TRUE
+      AND location.is_pickable IS TRUE
+      AND location.deleted_at IS NULL
+  ) <> 7 THEN
+    RAISE EXCEPTION 'PM301MR000 FIFO seed requires all seven active storage/picking locations';
+  END IF;
+
+  -- Replace only this item's generic opening balances and reproduction batches.
+  -- Other items, warehouses, and business-unit stock are left intact.
+  UPDATE public.item_batch_locations stock
+  SET qty_on_hand = 0, qty_reserved = 0, updated_at = CURRENT_TIMESTAMP
+  WHERE stock.company_id = v_company_id
+    AND stock.item_id = v_item_id
+    AND stock.warehouse_id IN (v_warehouse_a_id, v_warehouse_b_id)
+    AND stock.deleted_at IS NULL;
+
+  UPDATE public.item_batches batch
+  SET qty_on_hand = 0, qty_reserved = 0, updated_at = CURRENT_TIMESTAMP
+  WHERE batch.company_id = v_company_id
+    AND batch.item_id = v_item_id
+    AND batch.warehouse_id IN (v_warehouse_a_id, v_warehouse_b_id)
+    AND batch.batch_code = 'OPENING-BAL';
+
+  WITH batch_seed(warehouse_id, location_code, batch_code, received_at, quantity) AS (
+    VALUES
+      (v_warehouse_a_id, 'Rack06-B02', 'Z603', TIMESTAMPTZ '2025-08-03 00:00:00+00', 576),
+      (v_warehouse_a_id, 'Rack06-B02', 'Z604', TIMESTAMPTZ '2025-08-13 00:00:00+00', 648),
+      (v_warehouse_a_id, 'Rack06-B02', 'Z616', TIMESTAMPTZ '2025-11-09 00:00:00+00', 0),
+      (v_warehouse_a_id, 'Rack06-B02', 'Z641', TIMESTAMPTZ '2026-03-28 00:00:00+00', 1440),
+      (v_warehouse_a_id, 'Rack07-B01', 'Z676', TIMESTAMPTZ '2026-10-24 00:00:00+00', 1728),
+      (v_warehouse_a_id, 'Z02', 'Z684', TIMESTAMPTZ '2026-12-09 00:00:00+00', 288),
+      (v_warehouse_b_id, 'Rack19-B01', 'Z551', TIMESTAMPTZ '2024-11-12 00:00:00+00', 0),
+      (v_warehouse_b_id, 'Rack19-B01', 'Z652', TIMESTAMPTZ '2026-04-25 00:00:00+00', 2160)
+  ), seeded_batches AS (
+    INSERT INTO public.item_batches (
+      company_id, item_id, warehouse_id, batch_code, received_at,
+      qty_on_hand, qty_reserved
+    )
+    SELECT v_company_id, v_item_id, batch.warehouse_id, batch.batch_code,
+      batch.received_at, batch.quantity, 0
+    FROM batch_seed batch
+    ON CONFLICT (company_id, item_id, warehouse_id, batch_code) DO UPDATE SET
+      received_at = EXCLUDED.received_at,
+      expiration_date = NULL,
+      qty_on_hand = EXCLUDED.qty_on_hand,
+      qty_reserved = 0,
+      deleted_at = NULL,
+      updated_at = CURRENT_TIMESTAMP
+    RETURNING id, warehouse_id, batch_code, qty_on_hand
+  )
+  INSERT INTO public.item_batch_locations (
+    company_id, item_id, warehouse_id, location_id, item_batch_id,
+    qty_on_hand, qty_reserved
+  )
+  SELECT v_company_id, v_item_id, batch.warehouse_id, location.id, batch.id,
+    batch.qty_on_hand, 0
+  FROM seeded_batches batch
+  JOIN batch_seed source
+    ON source.warehouse_id = batch.warehouse_id
+   AND source.batch_code = batch.batch_code
+  JOIN public.warehouse_locations location
+    ON location.company_id = v_company_id
+   AND location.warehouse_id = batch.warehouse_id
+   AND location.code = source.location_code
+   AND location.deleted_at IS NULL
+  ON CONFLICT (company_id, item_id, warehouse_id, location_id, item_batch_id) DO UPDATE SET
+    qty_on_hand = EXCLUDED.qty_on_hand,
+    qty_reserved = 0,
+    deleted_at = NULL,
+    updated_at = CURRENT_TIMESTAMP;
+
+  INSERT INTO public.item_warehouse (
+    company_id, item_id, warehouse_id, default_location_id,
+    current_stock, reserved_stock, putaway_qty, is_active
+  )
+  SELECT v_company_id, v_item_id, batch.warehouse_id, location.id,
+    SUM(batch.qty_on_hand), 0, 0, TRUE
+  FROM public.item_batches batch
+  JOIN public.warehouse_locations location
+    ON location.company_id = v_company_id
+   AND location.warehouse_id = batch.warehouse_id
+   AND location.code = CASE WHEN batch.warehouse_id = v_warehouse_a_id
+     THEN 'Rack06-B02' ELSE 'Rack19-B01' END
+   AND location.deleted_at IS NULL
+  WHERE batch.company_id = v_company_id
+    AND batch.item_id = v_item_id
+    AND batch.warehouse_id IN (v_warehouse_a_id, v_warehouse_b_id)
+    AND batch.deleted_at IS NULL
+  GROUP BY batch.warehouse_id, location.id
+  ON CONFLICT (company_id, item_id, warehouse_id) DO UPDATE SET
+    default_location_id = COALESCE(public.item_warehouse.default_location_id, EXCLUDED.default_location_id),
+    current_stock = EXCLUDED.current_stock,
+    reserved_stock = 0,
+    putaway_qty = 0,
+    is_active = TRUE,
+    deleted_at = NULL,
+    updated_at = CURRENT_TIMESTAMP;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.item_warehouse stock
+    WHERE stock.company_id = v_company_id
+      AND stock.item_id = v_item_id
+      AND stock.warehouse_id IN (v_warehouse_a_id, v_warehouse_b_id)
+      AND (
+        stock.current_stock <> CASE WHEN stock.warehouse_id = v_warehouse_a_id THEN 4680 ELSE 2160 END
+        OR stock.reserved_stock <> 0
+        OR stock.current_stock <> (
+          SELECT COALESCE(SUM(batch.qty_on_hand), 0) FROM public.item_batches batch
+          WHERE batch.company_id = stock.company_id AND batch.item_id = stock.item_id
+            AND batch.warehouse_id = stock.warehouse_id AND batch.deleted_at IS NULL
+        )
+        OR stock.current_stock <> (
+          SELECT COALESCE(SUM(placement.qty_on_hand), 0) FROM public.item_batch_locations placement
+          WHERE placement.company_id = stock.company_id AND placement.item_id = stock.item_id
+            AND placement.warehouse_id = stock.warehouse_id AND placement.deleted_at IS NULL
+        )
+      )
+  ) THEN
+    RAISE EXCEPTION 'PM301MR000 FIFO seed warehouse, batch, and location balances must reconcile';
+  END IF;
+END;
+$stock_request_fifo_batches$;

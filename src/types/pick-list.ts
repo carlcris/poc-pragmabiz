@@ -21,6 +21,7 @@ export type PickListItem = {
         id: string;
         warehouse_id: string;
         location_path: string;
+        location_name_path: string;
         code: string | null;
         name: string | null;
         warehouse?:
@@ -38,6 +39,7 @@ export type PickListItem = {
         id: string;
         warehouse_id: string;
         location_path: string;
+        location_name_path: string;
         code: string | null;
         name: string | null;
         warehouse?:

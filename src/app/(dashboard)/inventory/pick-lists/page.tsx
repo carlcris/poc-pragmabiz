@@ -506,7 +506,7 @@ export default function PickListsPage() {
                                     <span className="text-muted-foreground">
                                       {t("pickLocation")}:{" "}
                                     </span>
-                                    {suggestedLocation?.location_path || t("noValue")}
+                                    {suggestedLocation?.location_name_path || t("noValue")}
                                   </div>
                                   <div className="text-xs text-muted-foreground">
                                     {t("batch")}: {item.suggested_pick_batch_code || t("noValue")}

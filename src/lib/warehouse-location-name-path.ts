@@ -12,13 +12,17 @@ type WarehouseLocationLabel = { code: string; name: string | null };
 const getLocationLabel = (location: WarehouseLocationLabel) =>
   location.name?.trim() || location.code;
 
-// Names-only addresses such as "Rack A / Bin 9", keyed by location id.
+// Readable addresses and strict names-only addresses, keyed by location id.
 // Ancestors of every given location are read in one batched query.
 export const fetchWarehouseLocationNamePaths = async (
   supabase: SupabaseClient,
   companyId: string,
   locations: ReadonlyArray<WarehouseLocationPathRow>
-): Promise<{ data: Map<string, string>; error: unknown }> => {
+): Promise<{
+  data: Map<string, string>;
+  namesOnlyData: Map<string, string>;
+  error: unknown;
+}> => {
   const ancestorIds = [
     ...new Set(
       locations.flatMap((location) => location.path_ids.filter((id) => id !== location.id))
@@ -34,20 +38,24 @@ export const fetchWarehouseLocationNamePaths = async (
       .select("id, code, name")
       .eq("company_id", companyId)
       .in("id", missingIds);
-    if (error) return { data: new Map(), error };
+    if (error) return { data: new Map(), namesOnlyData: new Map(), error };
     for (const ancestor of ancestors ?? []) labelsById.set(ancestor.id, ancestor);
   }
 
   const namePaths = new Map<string, string>();
+  const namesOnlyPaths = new Map<string, string>();
   for (const location of locations) {
-    namePaths.set(
+    const labels = location.path_ids
+      .map((id) => labelsById.get(id))
+      .filter((label): label is WarehouseLocationLabel => Boolean(label));
+    namePaths.set(location.id, labels.map(getLocationLabel).join(" / "));
+    namesOnlyPaths.set(
       location.id,
-      location.path_ids
-        .map((id) => labelsById.get(id))
-        .filter((label): label is WarehouseLocationLabel => Boolean(label))
-        .map(getLocationLabel)
+      labels
+        .map((label) => label.name?.trim())
+        .filter(Boolean)
         .join(" / ")
     );
   }
-  return { data: namePaths, error: null };
+  return { data: namePaths, namesOnlyData: namesOnlyPaths, error: null };
 };

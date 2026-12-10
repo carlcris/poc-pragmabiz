@@ -809,6 +809,16 @@ requires the granular delivery-note receiving capability.
   by the selected unit's base-unit conversion.
 - Leave the batch on automatic, allocate more than one warehouse can supply, and confirm normal FIFO
   splitting across warehouses remains available.
+- In a local fixture, leave a depleted older batch in one warehouse and usable older stock in
+  another. Confirm the depleted batch does not give its warehouse priority. Repeat with a fully
+  reserved batch and with 71 available sticks when requesting one BOX (72).
+- Give warehouse A one January box and nine December boxes, and warehouse B nine February boxes.
+  Request two boxes on automatic and confirm one is allocated from each warehouse, rather than
+  taking January and December from A.
+- Select two request lines for the same item in one creation operation. After the first line uses
+  the oldest source's capacity, confirm the second line considers the next usable source across
+  warehouses. Check that several selected batches in one warehouse still produce only one
+  delivery-note item for each request line.
 - Select a batch stored across multiple racks, create the delivery note and pick list, and confirm
   the delivery note uses that batch's warehouse while every suggested pick rack belongs to the
   selected batch.
@@ -829,6 +839,12 @@ requires the granular delivery-note receiving capability.
   list per source warehouse.
 - Force an insufficient-stock allocation after one warehouse could have supplied part of the
   quantity and confirm no delivery notes or partial reservations remain.
+
+The local `PM301MR000` stock fixture in `supabase/seed.sql` provides 95 BOX (72), or 6,840 sticks,
+across `WH-BU01` and `WH-BU02`, including depleted `Z551`. It creates batches and locations only;
+stock requests, delivery notes, and pick lists are left for workflow tests. See the
+[FIFO allocation regression baseline](FIFO-ALLOCATION-REGRESSION-BASELINE.md) for the fixture and
+rollback-only database checks. Run these checks against the local database, never production.
 
 ---
 
@@ -969,8 +985,10 @@ multiple warehouse-specific delivery notes from one action.
 **Step-by-step workflow**:
 
 1. Pick list is created already assigned to one or more pickers, status Pending.
-2. Open the web detail dialog and verify every line shows its pick location: warehouse code, rack
-   code, batch code, and 10-digit location SKU. The dialog is read-only for picking progress: it
+2. Open the web detail dialog and verify every line shows its pick location: warehouse code, a
+   names-only location path such as `Rack 06 / RIGHT`, batch code, and 10-digit location SKU. Confirm
+   the address omits location-code prefixes while the separate Location SKU remains visible.
+   The dialog is read-only for picking progress: it
    has no editable picked quantity or Start, Pause, Resume, Complete, or Save control. Cancellation
    remains available for open pick lists.
 3. On mobile, **Start Picking** → status In Progress.

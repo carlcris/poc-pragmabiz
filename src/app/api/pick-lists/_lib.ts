@@ -214,7 +214,7 @@ export const fetchPickList = async (supabase: SupabaseClient, companyId: string,
 
   if (error || !data) return null;
 
-  // Pickers show names-only addresses; codes stay in location_path for sorting and scanning.
+  // Planned addresses use names only; actual picks retain their readable code fallbacks.
   const items = (data.pick_list_items ?? []).map(({ suggested_pick_location, ...item }) => ({
     item,
     location: unpackPickLocation(suggested_pick_location),
@@ -227,11 +227,11 @@ export const fetchPickList = async (supabase: SupabaseClient, companyId: string,
   for (const { location } of [...items, ...picks]) {
     if (location) locations.set(location.id, location);
   }
-  const { data: namePaths, error: namePathError } = await fetchWarehouseLocationNamePaths(
-    supabase,
-    companyId,
-    [...locations.values()]
-  );
+  const {
+    data: namePaths,
+    namesOnlyData: namesOnlyPaths,
+    error: namePathError,
+  } = await fetchWarehouseLocationNamePaths(supabase, companyId, [...locations.values()]);
   if (namePathError) {
     console.error("Failed to fetch pick list location names:", namePathError);
     throw new Error("Failed to fetch pick list location names");
@@ -246,7 +246,7 @@ export const fetchPickList = async (supabase: SupabaseClient, companyId: string,
     pick_list_items: items.map(({ item, location }) => ({
       ...item,
       suggested_pick_location: location
-        ? { ...location, location_name_path: namePaths.get(location.id) ?? location.code }
+        ? { ...location, location_name_path: namesOnlyPaths.get(location.id) ?? "" }
         : null,
     })),
   } as Record<string, unknown>);
