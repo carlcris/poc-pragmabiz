@@ -54,14 +54,14 @@ BEGIN
   SET LOCAL ROLE authenticated;
   -- Scope is too narrow: function already inserted header/assignees before failing.
   BEGIN
-    PERFORM public.create_pick_list_with_allocation(v_company, v_user, v_dn, ARRAY[v_user], NULL, v_bu, 'split', v_bin);
+    PERFORM public.create_pick_list_with_allocation(v_company, v_user, v_dn, ARRAY[v_user], NULL, v_bu, 'split', jsonb_build_array(jsonb_build_object('warehouseId',v_warehouse,'locationId',v_bin)));
     RAISE EXCEPTION 'INSUFFICIENT_SCOPE_NOT_REJECTED';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'PICK_ALLOCATION_INSUFFICIENT_BATCH_QUANTITY' THEN RAISE; END IF;
   END;
   IF (SELECT COUNT(*) FROM public.pick_lists WHERE dn_id = v_dn) <> v_pick_count THEN RAISE EXCEPTION 'PICK_HEADER_ROLLBACK_FAILED'; END IF;
   IF EXISTS (SELECT 1 FROM public.item_batch_locations WHERE location_id IN(v_bin,v_crate,v_blocked) AND qty_reserved > 0) THEN RAISE EXCEPTION 'RESERVATION_ROLLBACK_FAILED'; END IF;
-  v_result := public.create_pick_list_with_allocation(v_company, v_user, v_dn, ARRAY[v_user], NULL, v_bu, 'split', v_zone);
+  v_result := public.create_pick_list_with_allocation(v_company, v_user, v_dn, ARRAY[v_user], NULL, v_bu, 'split', jsonb_build_array(jsonb_build_object('warehouseId',v_warehouse,'locationId',v_zone)));
   v_pick := (v_result->>'pickListId')::UUID;
   SELECT COUNT(*), SUM(allocated_qty) INTO v_count, v_qty FROM public.pick_list_items WHERE pick_list_id = v_pick;
   IF v_count <> 3 OR v_qty <> 10 THEN RAISE EXCEPTION 'SPLIT_FAILED: %, %', v_count, v_qty; END IF;

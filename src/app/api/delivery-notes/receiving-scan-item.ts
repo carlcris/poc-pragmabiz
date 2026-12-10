@@ -15,6 +15,7 @@ export const recordReceivingScanSchema = z
     boxId: z.string().trim().min(1).max(512),
     itemId: z.string().uuid().nullish(),
     itemUnitOptionId: z.string().uuid().nullish(),
+    deliveryNoteItemId: z.string().uuid().optional(),
     qty: z.number().positive().max(1_000_000_000),
     acceptedQty: z.number().positive().max(1_000_000_000).nullish(),
     adjustmentReason: z.string().trim().max(1000).nullish(),

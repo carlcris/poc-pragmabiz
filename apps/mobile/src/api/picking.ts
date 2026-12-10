@@ -110,6 +110,7 @@ const normalizePickItem = (
   const dnLine = firstRecord(
     record.deliveryNoteItem || record.delivery_note_item || record.delivery_note_items
   );
+  const lineWarehouse = firstRecord(dnLine.fulfilling_warehouse);
   const pickListItemId = str(
     record.pickListItemId ||
       record.pick_list_item_id ||
@@ -154,7 +155,8 @@ const normalizePickItem = (
       record.sourceWarehouseCode ||
         record.source_warehouse_code ||
         warehouse.warehouseCode ||
-        warehouse.warehouse_code
+        warehouse.warehouse_code ||
+        lineWarehouse.warehouse_code
     ),
     sourceLocationCode: maybeStr(
       record.sourceLocationCode ||
@@ -325,9 +327,7 @@ export const listPickLists = async (params: {
     const deliveryNote = firstRecord(
       record.delivery_notes || record.deliveryNote || record.delivery_note
     );
-    const fulfillingWarehouse = firstRecord(
-      deliveryNote.fulfilling_warehouse || deliveryNote.fulfillingWarehouse
-    );
+    const sourceWarehouses = asArray(deliveryNote.fulfilling_warehouses).map(asRecord);
     const assignees = asArray(record.pick_list_assignees || record.assignees);
     const mappedAssignees = assignees
       .map((assigneeValue, index) => {
@@ -369,10 +369,10 @@ export const listPickLists = async (params: {
       status: str(record.status, "unknown"),
       priority: pickListPriorityLabel(str(record.status, "unknown")),
       zone: maybeStr(
-        fulfillingWarehouse.warehouse_name ||
-          fulfillingWarehouse.warehouseName ||
-          fulfillingWarehouse.warehouse_code ||
-          fulfillingWarehouse.warehouseCode
+        sourceWarehouses
+          .map((warehouse) => maybeStr(warehouse.warehouse_name || warehouse.warehouse_code))
+          .filter(Boolean)
+          .join(", ")
       ),
       lines: items.length,
       pickedLines,

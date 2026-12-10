@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
-import { GET } from "./route";
+import { GET, POST } from "./route";
 
 const mocks = vi.hoisted(() => ({
+  rpc: vi.fn(),
+  detail: vi.fn(),
   permission: vi.fn(),
   receivingAccess: vi.fn(),
   auth: vi.fn(),
@@ -28,6 +30,7 @@ vi.mock("@/lib/delivery-notes/permissions", () => ({
 vi.mock("./_lib", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./_lib")>()),
   getAuthContext: mocks.auth,
+  fetchDeliveryNote: mocks.detail,
 }));
 
 const requestingBusinessUnit = { id: "requesting-bu", code: "REQ", name: "Requesting Branch" };
@@ -59,7 +62,7 @@ beforeEach(() => {
     companyId: "company",
     currentBusinessUnitId: mocks.currentBusinessUnitId,
     userId: "single-business-unit-user",
-    supabase: { from: mocks.from },
+    supabase: { from: mocks.from, rpc: mocks.rpc },
   }));
   const query = {
     select: mocks.select,
@@ -149,5 +152,170 @@ describe("delivery-note list business-unit summaries", () => {
     expect(response.status).toBe(403);
     expect(mocks.auth).not.toHaveBeenCalled();
     expect(mocks.from).not.toHaveBeenCalled();
+  });
+});
+
+const sourceWarehouse = (id: string, code: string) => ({
+  id,
+  warehouse_code: code,
+  warehouse_name: code,
+  address_line1: null,
+  address_line2: null,
+  city: null,
+  state: null,
+  postal_code: null,
+  country: null,
+});
+
+describe("combined delivery-note contracts", () => {
+  it("returns recoverable conflict guidance when allocation changed while waiting for stock", async () => {
+    const logError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      mocks.rpc.mockResolvedValue({
+        data: null,
+        error: { code: "P0001", message: "DELIVERY_NOTE_ALLOCATION_CHANGED" },
+      });
+      const response = await POST(
+        new NextRequest("http://localhost/api/delivery-notes", {
+          method: "POST",
+          body: JSON.stringify({
+            items: [{ srItemId: "11111111-1111-4111-8111-111111111111", allocatedQty: 1 }],
+          }),
+        })
+      );
+      expect(response.status).toBe(409);
+      const body = await response.json();
+      expect(body.error).toMatch(/refresh|try again/i);
+      expect(body.error).not.toContain("DELIVERY_NOTE_ALLOCATION_CHANGED");
+      expect(body.error).not.toContain("P0001");
+      expect(mocks.rpc).toHaveBeenCalledTimes(1);
+      expect(mocks.detail).not.toHaveBeenCalled();
+    } finally {
+      logError.mockRestore();
+    }
+  });
+
+  it("returns all line warehouses in the paginated list with no header warehouse", async () => {
+    const first = sourceWarehouse("warehouse-one", "WH-01");
+    const second = sourceWarehouse("warehouse-two", "WH-02");
+    mocks.rows = [
+      {
+        ...record,
+        fulfilling_warehouse_id: null,
+        delivery_note_items: [
+          {
+            sr_item_id: "a",
+            fulfilling_warehouse_id: second.id,
+            fulfilling_warehouse: second,
+            allocated_qty: 1,
+          },
+          {
+            sr_item_id: "b",
+            fulfilling_warehouse_id: first.id,
+            fulfilling_warehouse: first,
+            allocated_qty: 1,
+          },
+          {
+            sr_item_id: "c",
+            fulfilling_warehouse_id: first.id,
+            fulfilling_warehouse: first,
+            allocated_qty: 1,
+          },
+        ],
+      },
+    ];
+    const response = await get();
+    const body = await response.json();
+    expect(body.data[0].fulfilling_warehouse_id).toBeNull();
+    expect(body.data[0].fulfilling_warehouses).toEqual([first, second]);
+    expect(mocks.select.mock.calls[0][0]).toContain(
+      "delivery_note_items_fulfilling_warehouse_id_fkey"
+    );
+    expect(mocks.from).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps actual pick warehouses associated with their own item line in list responses", async () => {
+    mocks.rows = [
+      {
+        ...record,
+        delivery_note_items: [
+          {
+            sr_item_id: "first",
+            fulfilling_warehouse_id: "planned-one",
+            delivery_note_item_picks: [
+              { source_warehouse_id: "actual-three", deleted_at: null },
+              { source_warehouse_id: "actual-three", deleted_at: null },
+              { source_warehouse_id: "deleted", deleted_at: "2026-12-09T00:00:00Z" },
+            ],
+          },
+          {
+            sr_item_id: "second",
+            fulfilling_warehouse_id: "planned-two",
+            delivery_note_item_picks: [],
+          },
+        ],
+      },
+    ];
+    const body = await (await get()).json();
+    expect(body.data[0].delivery_note_items).toMatchObject([
+      { sr_item_id: "first", picked_source_warehouse_ids: ["actual-three"] },
+      { sr_item_id: "second", picked_source_warehouse_ids: [] },
+    ]);
+    expect(mocks.select.mock.calls[0][0]).toContain("source_warehouse_id, deleted_at");
+    expect(mocks.from).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits warehouses referenced only by voided lines from operational source summaries", async () => {
+    const active = sourceWarehouse("active", "WH-01");
+    const removed = sourceWarehouse("voided", "WH-02");
+    mocks.rows = [
+      {
+        ...record,
+        fulfilling_warehouse_id: null,
+        delivery_note_items: [
+          { sr_item_id: "a", is_voided: false, fulfilling_warehouse: active, allocated_qty: 1 },
+          { sr_item_id: "b", is_voided: true, fulfilling_warehouse: removed, allocated_qty: 1 },
+        ],
+      },
+    ];
+    const response = await get();
+    const body = await response.json();
+    expect(body.data[0].fulfilling_warehouses).toEqual([active]);
+    expect(body.data[0].delivery_note_items).toHaveLength(2);
+    expect(mocks.select.mock.calls[0][0]).toContain("is_voided");
+  });
+
+  it("creates the combined DN with one transactional request and preserves the response wrapper", async () => {
+    const dnId = "33333333-3333-4333-8333-333333333333";
+    const items = [
+      { srItemId: "11111111-1111-4111-8111-111111111111", allocatedQty: 1 },
+      { srItemId: "22222222-2222-4222-8222-222222222222", allocatedQty: 1 },
+    ];
+    const combined = {
+      ...record,
+      id: dnId,
+      fulfilling_warehouse_id: null,
+      fulfilling_warehouses: [sourceWarehouse("one", "WH-01"), sourceWarehouse("two", "WH-02")],
+    };
+    mocks.rpc.mockResolvedValue({
+      data: { deliveryNotes: [{ deliveryNoteId: dnId }] },
+      error: null,
+    });
+    mocks.detail.mockResolvedValue(combined);
+    const response = await POST(
+      new NextRequest("http://localhost/api/delivery-notes", {
+        method: "POST",
+        body: JSON.stringify({ items }),
+      })
+    );
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ data: [combined] });
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+      "create_delivery_notes_transactionally",
+      expect.objectContaining({
+        p_lines: items.map((item) => ({ sr_item_id: item.srItemId, allocated_qty: 1 })),
+      })
+    );
+    expect(mocks.detail).toHaveBeenCalledTimes(1);
   });
 });

@@ -28,9 +28,9 @@ import {
   WAREHOUSE_DASHBOARD_QUERY_KEY,
 } from "@/hooks/queryKeys";
 import {
-  invalidateItemQuantityComposition,
-  itemQuantityCompositionMatches,
-} from "@/hooks/item-quantity-composition-cache";
+  fulfillmentStockQueryMatches,
+  invalidateFulfillmentStock,
+} from "@/hooks/fulfillment-stock-cache";
 import { useInventoryRealtimeInvalidation } from "@/hooks/useInventoryRealtimeInvalidation";
 import { DELIVERY_NOTE_ALLOCATION_AVAILABILITY_MAX_LINES } from "@/constants/delivery-notes";
 import type {
@@ -96,17 +96,18 @@ type ReceiptInventoryScope =
   | { kind: "exception"; exceptionId: string }
   | { kind: "overage"; lineId: string };
 
-const fulfillmentCompositionScope = (
-  note: DeliveryNote | null,
+const fulfillmentStockScope = (
+  note: DeliveryNote,
   quantityType?: ItemQuantityType,
-  lines = note?.delivery_note_items
+  lines = note.delivery_note_items
 ) => ({
-  businessUnitIds: [note?.fulfilling_business_unit_id],
-  warehouseIds: [
-    note?.fulfilling_warehouse_id,
-    ...(lines ?? []).map((line) => line.fulfilling_warehouse_id),
-  ],
-  itemIds: lines?.map((line) => line.item_id),
+  sources: (lines ?? []).flatMap((line) =>
+    [line.fulfilling_warehouse_id, ...line.picked_source_warehouse_ids].map((warehouseId) => ({
+      itemId: line.item_id,
+      warehouseId,
+    }))
+  ),
+  businessUnitId: note.fulfilling_business_unit_id,
   quantityType,
 });
 
@@ -271,7 +272,7 @@ export function useCreateDeliveryNote() {
     mutationFn: (data: CreateDeliveryNotePayload) => deliveryNotesApi.create(data),
     onSuccess: (result) => {
       const matchesNotes = result.data.map((note) =>
-        itemQuantityCompositionMatches(fulfillmentCompositionScope(note, "available"))
+        fulfillmentStockQueryMatches(fulfillmentStockScope(note, "available"))
       );
       void queryClient.invalidateQueries({
         predicate: ({ queryKey }) => matchesNotes.some((matches) => matches(queryKey)),
@@ -372,13 +373,15 @@ export function useDispatchDeliveryNote() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: DispatchDeliveryNotePayload }) =>
       deliveryNotesApi.dispatch(id, data),
-    onSuccess: (note) => {
-      void invalidateItemQuantityComposition(queryClient, fulfillmentCompositionScope(note));
-      queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: ["stock-transactions"] });
-      queryClient.invalidateQueries({ queryKey: ["stock-balances"] });
-      queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] });
+    onSuccess: async (note) => {
+      await Promise.all([
+        invalidateFulfillmentStock(queryClient, fulfillmentStockScope(note)),
+        queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY] }),
+        queryClient.invalidateQueries({ queryKey: [STOCK_TRANSACTIONS_QUERY_KEY] }),
+        queryClient.invalidateQueries({ queryKey: [STOCK_BALANCES_QUERY_KEY] }),
+        queryClient.invalidateQueries({ queryKey: [EXPIRED_BATCHES_REPORT_QUERY_KEY] }),
+        queryClient.invalidateQueries({ queryKey: [INVENTORY_RESERVATIONS_QUERY_KEY] }),
+      ]);
     },
   });
 }
@@ -522,8 +525,8 @@ export function useVoidDeliveryNote() {
     mutationFn: ({ id, reason }: { id: string; reason?: string }) =>
       deliveryNotesApi.void(id, reason),
     onSuccess: (note) => {
-      const matchesComposition = itemQuantityCompositionMatches(
-        fulfillmentCompositionScope(note, "available")
+      const matchesSourceInventory = fulfillmentStockQueryMatches(
+        fulfillmentStockScope(note, "available")
       );
       const itemIds =
         note?.delivery_note_items && new Set(note.delivery_note_items.map((item) => item.item_id));
@@ -533,14 +536,14 @@ export function useVoidDeliveryNote() {
       return queryClient.invalidateQueries({
         predicate: ({ queryKey }) => {
           const [family, scope, subresource] = queryKey;
+          if (matchesSourceInventory(queryKey)) return true;
           switch (family) {
             case ITEM_LOCATIONS_QUERY_KEY:
               return (
                 scope !== "warehouse_locations" && subresource !== "floor" && affectsItem(scope)
               );
             case ITEMS_QUERY_KEY:
-              if (subresource === ITEM_QUANTITY_COMPOSITION_QUERY_KEY)
-                return matchesComposition(queryKey);
+              if (subresource === ITEM_QUANTITY_COMPOSITION_QUERY_KEY) return false;
               if (scope === "inventory")
                 return !note || subresource === note.fulfilling_business_unit_id;
               if (scope && typeof scope === "object" && "includeStock" in scope) {
@@ -578,10 +581,7 @@ export function useAdjustDispatchedDeliveryNoteItem() {
     }) => deliveryNotesApi.adjustItem(id, itemId, data),
     onSuccess: (note, variables) => {
       const lines = note.delivery_note_items?.filter((line) => line.id === variables.itemId);
-      void invalidateItemQuantityComposition(
-        queryClient,
-        fulfillmentCompositionScope(note, undefined, lines)
-      );
+      void invalidateFulfillmentStock(queryClient, fulfillmentStockScope(note, undefined, lines));
       queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY] });
       queryClient.invalidateQueries({
         queryKey: [DELIVERY_NOTES_QUERY_KEY, variables.id, "allocatable-items"],
@@ -607,10 +607,7 @@ export function useAddDeliveryNoteItems() {
       const lines = note.delivery_note_items?.filter((line) =>
         addedRequestLines.has(line.sr_item_id)
       );
-      void invalidateItemQuantityComposition(
-        queryClient,
-        fulfillmentCompositionScope(note, "available", lines)
-      );
+      void invalidateFulfillmentStock(queryClient, fulfillmentStockScope(note, "available", lines));
       queryClient.invalidateQueries({ queryKey: [DELIVERY_NOTES_QUERY_KEY] });
       queryClient.invalidateQueries({
         queryKey: [DELIVERY_NOTES_QUERY_KEY, variables.id, "allocatable-items"],

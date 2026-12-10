@@ -42,3 +42,32 @@ describe("configured picking addresses", () => {
     }
   );
 });
+
+it("falls back to the line's warehouse and prefers the actual location warehouse when present", async () => {
+  const firstLine = {
+    id: "first-line",
+    item_id: "same-item",
+    dn_item_id: "first-dn-line",
+    allocated_qty: 1,
+    delivery_note_items: { fulfilling_warehouse: { warehouse_code: "WH-BU01" } },
+  };
+  const secondLine = {
+    ...firstLine,
+    id: "second-line",
+    dn_item_id: "second-dn-line",
+    delivery_note_items: { fulfilling_warehouse: { warehouse_code: "WH-BU02" } },
+    suggested_pick_location: { warehouse: { warehouse_code: "WH-ALTERNATE" } },
+  };
+  mocks.request.mockResolvedValue({
+    id: "combined-pick-list",
+    status: "pending",
+    pick_list_items: [firstLine, secondLine],
+  });
+
+  const list = await getPickList("combined-pick-list");
+
+  expect(list.items.map(({ id, sourceWarehouseCode }) => ({ id, sourceWarehouseCode }))).toEqual([
+    { id: "first-line", sourceWarehouseCode: "WH-BU01" },
+    { id: "second-line", sourceWarehouseCode: "WH-ALTERNATE" },
+  ]);
+});

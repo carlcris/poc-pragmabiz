@@ -27,6 +27,8 @@ export type DeliveryNoteItem = {
   sr_item_id: string;
   requesting_warehouse_id: string | null;
   fulfilling_warehouse_id: string;
+  fulfilling_warehouse?: DeliveryNoteWarehouse | null;
+  picked_source_warehouse_ids: string[];
   item_id: string;
   item_unit_option_id?: string | null;
   uom_id: string;
@@ -197,13 +199,14 @@ export type DeliveryNote = {
   requesting_business_unit_id: string;
   fulfilling_business_unit_id: string;
   fulfilling_warehouse?: DeliveryNoteWarehouse | null;
+  fulfilling_warehouses: DeliveryNoteWarehouse[];
   requesting_warehouse?: DeliveryNoteWarehouse | null;
   fulfilling_business_unit?: DeliveryNoteBusinessUnitSummary | null;
   requesting_business_unit?: DeliveryNoteBusinessUnitSummary | null;
   dn_no: string;
   status: DeliveryNoteStatus;
   requesting_warehouse_id: string | null;
-  fulfilling_warehouse_id: string;
+  fulfilling_warehouse_id: string | null;
   fulfillment_mode?: DeliveryNoteFulfillmentMode;
   confirmed_at: string | null;
   picking_started_at: string | null;
@@ -333,9 +336,12 @@ export type DeliveryNoteReceivingScanErrorCode =
   | "DELIVERY_NOTE_RECEIVING_ITEM_NOT_FOUND"
   | "DELIVERY_NOTE_RECEIVING_LOOKUP_FAILED"
   | "DELIVERY_NOTE_RECEIVING_AMBIGUOUS_ITEM"
+  | "DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS"
+  | "DELIVERY_NOTE_RECEIVING_LINE_INVALID"
   | "DELIVERY_NOTE_RECEIVING_SCAN_FAILED";
 
 export type RecordDeliveryNoteReceivingScanPayload = {
+  deliveryNoteItemId?: string;
   qrCode: string;
   boxId: string;
   itemId?: string | null;

@@ -1,7 +1,11 @@
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { GRANULAR_CAPABILITIES } from "@/constants/granular-permissions";
 import { canAccessCapability } from "@/services/permissions/permissionResolver";
-import { getAuthContext } from "../delivery-notes/_lib";
+import {
+  collectDeliveryNoteSourceWarehouses,
+  DELIVERY_NOTE_SOURCE_WAREHOUSE_SELECT,
+  getAuthContext,
+} from "../delivery-notes/_lib";
 import { notifyBusinessUnits } from "@/app/api/_lib/workflow-notifications";
 import { fetchWarehouseLocationNamePaths } from "@/lib/warehouse-location-name-path";
 
@@ -95,7 +99,8 @@ export const fetchPickList = async (supabase: SupabaseClient, companyId: string,
         requesting_business_unit_id,
         fulfilling_business_unit_id,
         requesting_warehouse_id,
-        fulfilling_warehouse_id
+        fulfilling_warehouse_id,
+        delivery_note_items(is_voided, ${DELIVERY_NOTE_SOURCE_WAREHOUSE_SELECT})
       ),
       delivery_note_item_picks(
         id,
@@ -169,7 +174,9 @@ export const fetchPickList = async (supabase: SupabaseClient, companyId: string,
           )
         ),
         delivery_note_items!pick_list_items_dn_item_id_fkey(
-          id
+          id,
+          fulfilling_warehouse_id,
+          ${DELIVERY_NOTE_SOURCE_WAREHOUSE_SELECT}
         ),
         suggested_pick_location:warehouse_locations!pick_list_items_suggested_pick_location_id_fkey(
           id,
@@ -261,7 +268,8 @@ export const mapPickListRecord = <T extends Record<string, unknown>>(record: T) 
         requesting_business_unit_id: string;
         fulfilling_business_unit_id: string;
         requesting_warehouse_id: string | null;
-        fulfilling_warehouse_id: string;
+        fulfilling_warehouse_id: string | null;
+        delivery_note_items?: Parameters<typeof collectDeliveryNoteSourceWarehouses>[0];
       }
     | Array<{
         id: string;
@@ -270,21 +278,24 @@ export const mapPickListRecord = <T extends Record<string, unknown>>(record: T) 
         requesting_business_unit_id: string;
         fulfilling_business_unit_id: string;
         requesting_warehouse_id: string | null;
-        fulfilling_warehouse_id: string;
+        fulfilling_warehouse_id: string | null;
+        delivery_note_items?: Parameters<typeof collectDeliveryNoteSourceWarehouses>[0];
       }>
     | null
     | undefined;
   const deliveryNote = Array.isArray(deliveryNoteRaw)
     ? (deliveryNoteRaw[0] ?? null)
     : (deliveryNoteRaw ?? null);
+  const { delivery_note_items: sourceLines, ...deliveryNoteSummary } = deliveryNote ?? {};
 
   return {
     ...record,
     delivery_notes: deliveryNote
       ? {
-          ...deliveryNote,
+          ...deliveryNoteSummary,
           requesting_warehouse_id: deliveryNote.requesting_warehouse_id,
           fulfilling_warehouse_id: deliveryNote.fulfilling_warehouse_id,
+          fulfilling_warehouses: collectDeliveryNoteSourceWarehouses(sourceLines),
         }
       : null,
   };
@@ -350,12 +361,10 @@ type CreatePickListForDnArgs = {
   userId: string;
   currentBusinessUnitId: string | null;
   dnId: string;
-  dnBusinessUnitId: string | null;
-  fulfillingWarehouseId: string;
   pickerUserIds: string[];
   notes?: string | null;
   batchAllocationMode?: BatchAllocationMode | null;
-  locationScopeId?: string | null;
+  locationScopes?: Array<{ warehouseId: string; locationId: string }>;
 };
 
 export const createPickListForDn = async ({
@@ -364,20 +373,15 @@ export const createPickListForDn = async ({
   userId,
   currentBusinessUnitId,
   dnId,
-  dnBusinessUnitId,
-  fulfillingWarehouseId,
   pickerUserIds,
   notes,
   batchAllocationMode,
-  locationScopeId,
+  locationScopes,
 }: CreatePickListForDnArgs) => {
   const uniquePickers = Array.from(new Set(pickerUserIds.map((id) => id.trim()).filter(Boolean)));
   if (uniquePickers.length === 0) {
     throw new Error("At least one picker must be assigned");
   }
-
-  void dnBusinessUnitId;
-  void fulfillingWarehouseId;
 
   const { data, error } = await supabase.rpc("create_pick_list_with_allocation", {
     p_company_id: companyId,
@@ -387,7 +391,7 @@ export const createPickListForDn = async ({
     p_notes: notes?.trim() || null,
     p_current_business_unit_id: currentBusinessUnitId,
     p_batch_allocation_mode: batchAllocationMode || null,
-    p_location_scope_id: locationScopeId || null,
+    p_location_scopes: locationScopes ?? [],
   });
 
   if (error) {

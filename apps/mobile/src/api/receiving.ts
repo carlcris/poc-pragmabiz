@@ -112,6 +112,8 @@ const normalizeGrn = (value: unknown): GrnDetail => {
 const normalizeReceivingLine = (value: unknown): ReceivingLine => {
   const record = asRecord(value);
   const item = firstRecord(record.item || record.items);
+  const request = firstRecord(record.stock_requests);
+  const sourceWarehouse = firstRecord(record.fulfilling_warehouse);
   const unitOption = firstRecord(
     record.itemUnitOption || record.item_unit_option || record.item_unit_options
   );
@@ -137,10 +139,10 @@ const normalizeReceivingLine = (value: unknown): ReceivingLine => {
   const unitOptionUnit = firstRecord(unitOption.units_of_measure);
   const unit = firstRecord(record.unit || record.units_of_measure);
   const allocatedQty = num(
-    record.dispatchedQty ||
-      record.dispatched_qty ||
-      record.allocatedQty ||
-      record.allocated_qty ||
+    record.dispatchedQty ??
+      record.dispatched_qty ??
+      record.allocatedQty ??
+      record.allocated_qty ??
       record.quantity
   );
   const receivedQty = num(record.receivedQty || record.received_qty || record.receivedQuantity);
@@ -155,6 +157,8 @@ const normalizeReceivingLine = (value: unknown): ReceivingLine => {
     itemUnitOptionId: maybeStr(
       record.itemUnitOptionId || record.item_unit_option_id || unitOption.id
     ),
+    requestCode: maybeStr(request.request_code),
+    sourceWarehouseCode: maybeStr(sourceWarehouse.warehouse_code),
     name: str(record.itemName || record.item_name || item.item_name || item.name, "Unnamed item"),
     code: str(record.itemCode || record.item_code || item.item_code || item.code),
     barcode: maybeStr(record.barcode || unitOption.barcode),
@@ -185,9 +189,9 @@ const normalizeReceivingLine = (value: unknown): ReceivingLine => {
 };
 
 const extractDeliveryItems = (record: Record<string, unknown>) =>
-  asArray(record.items || record.deliveryNoteItems || record.delivery_note_items).map(
-    normalizeReceivingLine
-  );
+  asArray(record.items || record.deliveryNoteItems || record.delivery_note_items)
+    .filter((line) => asRecord(line).is_voided !== true)
+    .map(normalizeReceivingLine);
 
 const normalizeDeliveryNote = (value: unknown): DeliveryNoteSummary => {
   const record = asRecord(value);

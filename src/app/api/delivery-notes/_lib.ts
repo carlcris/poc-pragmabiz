@@ -1,6 +1,41 @@
 import { createServerClientWithBU } from "@/lib/supabase/server-with-bu";
 import { NextResponse } from "next/server";
 import { requireRequestContext } from "@/lib/auth/requestContext";
+import type { DeliveryNoteWarehouse } from "@/types/delivery-note";
+
+export const DELIVERY_NOTE_SOURCE_WAREHOUSE_SELECT = `
+  fulfilling_warehouse:warehouses!delivery_note_items_fulfilling_warehouse_id_fkey(
+    id, warehouse_code, warehouse_name, address_line1, address_line2,
+    city, state, postal_code, country
+  )
+`;
+
+export const DELIVERY_NOTE_PICK_SOURCE_SELECT = `
+  delivery_note_item_picks!delivery_note_item_picks_delivery_note_item_id_fkey(
+    source_warehouse_id, deleted_at
+  )
+`;
+
+type WarehouseRelation = DeliveryNoteWarehouse | DeliveryNoteWarehouse[] | null;
+
+export const collectDeliveryNoteSourceWarehouses = (
+  items:
+    | ReadonlyArray<{ fulfilling_warehouse?: WarehouseRelation; is_voided?: boolean | null }>
+    | null
+    | undefined
+): DeliveryNoteWarehouse[] => {
+  const warehouses = new Map<string, DeliveryNoteWarehouse>();
+  for (const item of items ?? []) {
+    if (item.is_voided) continue;
+    const warehouse = Array.isArray(item.fulfilling_warehouse)
+      ? item.fulfilling_warehouse[0]
+      : item.fulfilling_warehouse;
+    if (warehouse) warehouses.set(warehouse.id, warehouse);
+  }
+  return [...warehouses.values()].sort(
+    (a, b) => a.warehouse_code.localeCompare(b.warehouse_code) || a.id.localeCompare(b.id)
+  );
+};
 
 type AuthContext = {
   supabase: Awaited<ReturnType<typeof createServerClientWithBU>>["supabase"];
@@ -26,7 +61,7 @@ type DeliveryNoteRow = {
     | "received"
     | "voided";
   requesting_warehouse_id: string | null;
-  fulfilling_warehouse_id: string;
+  fulfilling_warehouse_id: string | null;
   fulfillment_mode: "transfer_to_store" | "customer_pickup_from_warehouse";
   confirmed_at: string | null;
   picking_started_at: string | null;
@@ -64,6 +99,11 @@ type DeliveryNoteItemRow = {
   sr_item_id: string;
   requesting_warehouse_id: string | null;
   fulfilling_warehouse_id: string;
+  fulfilling_warehouse?: WarehouseRelation;
+  delivery_note_item_picks?: Array<{
+    source_warehouse_id: string;
+    deleted_at: string | null;
+  }> | null;
   item_id: string;
   item_unit_option_id?: string | null;
   uom_id: string;
@@ -112,7 +152,7 @@ type DeliveryNoteWithRelations = {
       }[]
     | null;
   requesting_warehouse_id: string | null;
-  fulfilling_warehouse_id: string;
+  fulfilling_warehouse_id: string | null;
   fulfillment_mode?: "transfer_to_store" | "customer_pickup_from_warehouse";
   receiving_started_at?: unknown;
   receiving_started_by?: unknown;
@@ -263,6 +303,8 @@ export const fetchDeliveryNote = async (
       delivery_note_sources(company_id, dn_id, sr_id, created_at),
       delivery_note_items(
         ${DELIVERY_NOTE_ITEM_COLUMNS},
+        ${DELIVERY_NOTE_SOURCE_WAREHOUSE_SELECT},
+        ${DELIVERY_NOTE_PICK_SOURCE_SELECT},
         delivery_note_item_receiving_scans(
           id,
           company_id,
@@ -424,36 +466,48 @@ export const mapDeliveryNoteRecord = <T extends DeliveryNoteWithRelations>(
   record: T,
   canViewReceivingDetails = true
 ) => {
-  const mappedItems = (record.delivery_note_items || []).map((item) => ({
-    ...item,
-    requesting_warehouse_id: item.requesting_warehouse_id,
-    fulfilling_warehouse_id: item.fulfilling_warehouse_id,
-    delivery_note_item_receiving_scans: canViewReceivingDetails
-      ? item.delivery_note_item_receiving_scans
-      : undefined,
-    received_qty: canViewReceivingDetails ? item.received_qty : undefined,
-    receiving_discrepancy_flag: canViewReceivingDetails
-      ? item.receiving_discrepancy_flag
-      : undefined,
-    receiving_variance_qty: canViewReceivingDetails ? item.receiving_variance_qty : undefined,
-    receiving_status: canViewReceivingDetails ? item.receiving_status : undefined,
-    receiving_notes: canViewReceivingDetails ? item.receiving_notes : undefined,
-    receiving_overage_review_status: canViewReceivingDetails
-      ? item.receiving_overage_review_status
-      : undefined,
-    receiving_overage_posted_qty: canViewReceivingDetails
-      ? item.receiving_overage_posted_qty
-      : undefined,
-    receiving_overage_review_notes: canViewReceivingDetails
-      ? item.receiving_overage_review_notes
-      : undefined,
-    receiving_overage_reviewed_by: canViewReceivingDetails
-      ? item.receiving_overage_reviewed_by
-      : undefined,
-    receiving_overage_reviewed_at: canViewReceivingDetails
-      ? item.receiving_overage_reviewed_at
-      : undefined,
-  }));
+  const mappedItems = (record.delivery_note_items || []).map(
+    ({ delivery_note_item_picks, ...item }) => ({
+      ...item,
+      picked_source_warehouse_ids: [
+        ...new Set(
+          (delivery_note_item_picks ?? [])
+            .filter((pick) => !pick.deleted_at)
+            .map((pick) => pick.source_warehouse_id)
+        ),
+      ].sort(),
+      requesting_warehouse_id: item.requesting_warehouse_id,
+      fulfilling_warehouse_id: item.fulfilling_warehouse_id,
+      fulfilling_warehouse: Array.isArray(item.fulfilling_warehouse)
+        ? (item.fulfilling_warehouse[0] ?? null)
+        : (item.fulfilling_warehouse ?? null),
+      delivery_note_item_receiving_scans: canViewReceivingDetails
+        ? item.delivery_note_item_receiving_scans
+        : undefined,
+      received_qty: canViewReceivingDetails ? item.received_qty : undefined,
+      receiving_discrepancy_flag: canViewReceivingDetails
+        ? item.receiving_discrepancy_flag
+        : undefined,
+      receiving_variance_qty: canViewReceivingDetails ? item.receiving_variance_qty : undefined,
+      receiving_status: canViewReceivingDetails ? item.receiving_status : undefined,
+      receiving_notes: canViewReceivingDetails ? item.receiving_notes : undefined,
+      receiving_overage_review_status: canViewReceivingDetails
+        ? item.receiving_overage_review_status
+        : undefined,
+      receiving_overage_posted_qty: canViewReceivingDetails
+        ? item.receiving_overage_posted_qty
+        : undefined,
+      receiving_overage_review_notes: canViewReceivingDetails
+        ? item.receiving_overage_review_notes
+        : undefined,
+      receiving_overage_reviewed_by: canViewReceivingDetails
+        ? item.receiving_overage_reviewed_by
+        : undefined,
+      receiving_overage_reviewed_at: canViewReceivingDetails
+        ? item.receiving_overage_reviewed_at
+        : undefined,
+    })
+  );
 
   return {
     ...record,
@@ -471,6 +525,7 @@ export const mapDeliveryNoteRecord = <T extends DeliveryNoteWithRelations>(
       : undefined,
     requesting_warehouse_id: record.requesting_warehouse_id,
     fulfilling_warehouse_id: record.fulfilling_warehouse_id,
+    fulfilling_warehouses: collectDeliveryNoteSourceWarehouses(record.delivery_note_items),
     delivery_note_items: mappedItems,
     delivery_note_receiving_exceptions: canViewReceivingDetails
       ? record.delivery_note_receiving_exceptions

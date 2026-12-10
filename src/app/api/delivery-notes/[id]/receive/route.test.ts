@@ -61,6 +61,7 @@ beforeEach(() => {
     status: "dispatched",
     fulfillment_mode: "warehouse_transfer",
     fulfilling_warehouse_id: "source-warehouse",
+    fulfilling_business_unit_id: "source-unit",
     business_unit_id: "source-unit",
     requesting_business_unit_id: "receiving-unit",
   });
@@ -164,7 +165,47 @@ it("preserves the successful receive and notification contract", async () => {
   expect(await response.json()).toEqual({ id: "dn", status: "received" });
   expect(mocks.rpc).toHaveBeenCalledTimes(1);
   expect(mocks.notify).toHaveBeenCalledOnce();
+  expect(mocks.notify).toHaveBeenCalledWith(
+    expect.objectContaining({ businessUnitIds: ["source-unit"] })
+  );
+  expect(mocks.warehouseMap).not.toHaveBeenCalled();
   expect(mocks.detail).toHaveBeenCalledOnce();
+});
+
+it("notifies the source business unit when a combined receipt has no common warehouse", async () => {
+  mocks.header.mockResolvedValue({
+    id: "dn",
+    dn_no: "DN-COMBINED",
+    status: "dispatched",
+    fulfillment_mode: "warehouse_transfer",
+    fulfilling_warehouse_id: null,
+    fulfilling_business_unit_id: "source-unit",
+    business_unit_id: "source-unit",
+    requesting_business_unit_id: "receiving-unit",
+  });
+  mocks.items.mockResolvedValue([
+    { id: "first-line", dispatched_qty: 2 },
+    { id: "second-line", dispatched_qty: 1 },
+  ]);
+
+  expect((await request()).status).toBe(200);
+  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+    "post_delivery_note_receive",
+    expect.objectContaining({
+      p_business_unit_id: "receiving-unit",
+      p_items: [
+        { deliveryNoteItemId: "first-line", receivedQty: 2, locationId: null },
+        { deliveryNoteItemId: "second-line", receivedQty: 1, locationId: null },
+      ],
+    })
+  );
+  expect(mocks.notify).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      businessUnitIds: ["source-unit"],
+      metadata: expect.objectContaining({ delivery_note_id: "dn", dn_no: "DN-COMBINED" }),
+    })
+  );
+  expect(mocks.warehouseMap).not.toHaveBeenCalled();
 });
 
 it("keeps a committed receipt successful when notification delivery fails", async () => {

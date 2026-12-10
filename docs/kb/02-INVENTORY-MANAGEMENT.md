@@ -1505,19 +1505,39 @@ changes.
 
 Delivery-note availability and creation aggregate stock across all active warehouses in the
 fulfilling business unit. Delivery-note creation orders usable batch/location sources across those
-warehouses by original receipt date, allocates the requested quantity in FIFO order, then groups the
-selected quantities into one delivery note per source warehouse. Depleted, fully reserved, and
+warehouses by original receipt date and creates one delivery note for the selected requesting and
+fulfilling business-unit pair. Every allocation line retains its actual source warehouse; a single
+stock-request line can have separate allocation lines for different warehouses. Explicitly selected
+batch demand is planned before automatic demand, then the remaining automatic demand uses FIFO.
+Depleted, fully reserved, and
 below-one-unit sources cannot determine warehouse priority. A warehouse's newer batches cannot take
 priority over older usable batches in another warehouse. Multiple selected request lines for the
 same item share the remaining source capacity within that creation operation.
 
 Delivery-note creation atomically reserves warehouse quantities. Exact batch/rack reservations are
-created later with the warehouse-specific pick lists, using the eligible FIFO sources available in
-the assigned warehouse at that time; an automatic delivery-note line does not freeze a particular
+created later with one combined pick list, using the eligible FIFO sources available in each
+allocation line's warehouse at that time; an automatic delivery-note line does not freeze a particular
 batch before picking allocation. Capacity is calculated independently for each source as
 `floor(available base quantity / qty_per_unit)`, so an incomplete remainder is never combined with
 another source to form one requested unit. Insufficient total capacity rolls the operation back
 without delivery notes or partial reservations.
+
+The delivery-note header's warehouse is a common-source summary: it is empty for a new note with
+multiple source warehouses. Operations use the warehouses on the allocation lines. Queue Picking
+shows an optional allocation location for each source warehouse; leaving it blank permits normal
+allocation in that warehouse. One location selection never excludes another warehouse's lines.
+Lists, details, picking, and printed documents identify all source warehouses.
+
+Existing delivery notes keep their numbers, lines, statuses, reservations, and stock history. The
+combined-document workflow does not merge historical notes or rewrite their stock movements.
+
+Receiving resolves scans to the dispatched allocation line using the item, unit, scanned batch
+when present, and remaining line quantity. If the scan cannot distinguish matching lines or source
+batch identities, the receiver chooses the intended stock-request/warehouse line before retrying.
+Original receipt dates and expiry dates follow the dispatched source batches. Existing per-line
+scan totals remain in use: this workflow does not add batch-by-batch scan quotas within one
+allocation line that contains several picked batches. Conflicting batch identities with the same
+code cannot be silently merged in a destination warehouse; receipt fails atomically instead.
 
 Creating a delivery note or adding items to a dispatched note validates the selected items' active
 state inside the transaction. Stock request lines inherit company scope from their non-deleted
@@ -1798,10 +1818,10 @@ class LocationService {
    submits the request for approval.
 3. A user on the fulfilling side approves the request.
 4. The system checks inventory across all active warehouses in the fulfilling business unit.
-5. The system allocates unconstrained lines by FIFO and routes batch-constrained lines only through
-   the selected batch's warehouse and racks, creating one delivery note and pick list per source
-   warehouse.
-6. Each source warehouse picks and dispatches its delivery note.
+5. The system plans batch-constrained lines through the selected batch's warehouse and racks, then
+   allocates unconstrained lines by FIFO, creating one delivery note with warehouse-specific lines.
+6. One combined pick list covers all source warehouses. Picking identifies the source warehouse for
+   each line; one dispatch transaction posts the recorded picks from their actual warehouses.
 7. The delivery-note detail identifies the source and destination business units. At receiving
    start, the receiver selects an active destination warehouse in the destination business unit.
 8. Receiving posts inventory to the selected destination warehouse.

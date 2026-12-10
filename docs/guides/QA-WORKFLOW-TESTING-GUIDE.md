@@ -834,9 +834,11 @@ requires the granular delivery-note receiving capability.
 - Confirm a fulfilling-side user cannot see the request while it is Draft, but can see it after
   submission.
 - Confirm the status shown on the Stock Request updates correctly as the linked pick list moves through its own stages (in progress, paused, done).
-- Seed stock for one item in at least two warehouses in the fulfilling business unit, allocate more
-  than the first warehouse can supply, and confirm the system creates one delivery note and pick
-  list per source warehouse.
+- Use local stock for one item in at least two warehouses in the fulfilling business unit, allocate
+  more than the first warehouse can supply, and confirm one delivery note and one combined pick list
+  contain warehouse-specific allocation lines. Repeat with two stock requests for the same item and
+  BOX unit, one automatic and one requiring the older batch. The selected batch must remain available
+  for the constrained request regardless of generated request-line order.
 - Force an insufficient-stock allocation after one warehouse could have supplied part of the
   quantity and confirm no delivery notes or partial reservations remain.
 
@@ -849,6 +851,10 @@ rollback-only database checks. Run these checks against the local database, neve
 ---
 
 ## 13. Delivery Notes
+
+For every SR/DN/picking/receiving change, including small display, selector, adapter and cache
+changes, apply the [stock fulfillment regression checklist](STOCK-FULFILLMENT-REGRESSION-CHECKLIST.md).
+Record automated, browser and device evidence separately; mark prerequisites that were unavailable.
 
 Open a Delivery Note at desktop and phone widths and confirm the item code appears below the name
 in the same **Item** column. Check the same layout in the receiving overage table when present.
@@ -865,26 +871,38 @@ list loads. Confirm loading keeps the same table/card footprint, notes unrelated
 BU remain excluded, and receiving details remain hidden from fulfilling-only users. Repeat in
 English and Chinese.
 
-Warehouse labels in the detail dialog and PDF come from the Delivery Note API's
-`fulfilling_warehouse` and `requesting_warehouse` relations, including PDF address fields.
+Source warehouse labels in the detail dialog and PDF come from the Delivery Note API's
+`fulfilling_warehouses` collection and each line's warehouse; the destination comes from its
+`requesting_warehouse` relation. Include each source's PDF address fields.
 They do not depend on the current business unit's first page of warehouses. Verify a note
 whose warehouse is outside the first 50 results and a cross-business-unit note where the
 user has warehouse read access. Warehouse RLS still applies; inaccessible relations remain
 unavailable rather than bypassing access controls.
 
-**What it's for**: the actual dispatch-and-receive workflow — physically moving goods out of one warehouse and into another warehouse or to a customer.
+**What it's for**: the actual dispatch-and-receive workflow — physically moving goods out of one or more warehouses in a fulfilling business unit into the selected receiving warehouse or to a customer.
 
 **How a record starts**: on the Delivery Notes list, click **New**, then select approved Stock Request
-lines. The system allocates across active warehouses in the fulfilling business unit and may create
-multiple warehouse-specific delivery notes from one action.
+lines from one requesting business unit. The system allocates across active warehouses in the
+fulfilling business unit and creates one delivery note containing every source warehouse's lines.
 
 **Stages**: Draft → Confirmed → Queued for Picking → Picking in Progress → Dispatch Ready → Dispatched → Received, or Voided.
 
+For a combined-warehouse regression, use new local test stock and create both stock requests through
+the UI. Keep existing workflow records unchanged. Check one automatic line and one selected-batch
+line for the same item/unit, then a single request whose quantity spans two warehouses. Each case
+must produce one DN and one combined pick list, with warehouse-specific lines and blank optional
+location scopes. Complete picking, dispatch and receipt; verify both SR totals and original batch
+dates/expiry. Scan a wrong batch and confirm actionable feedback, then scan a plain numeric unit
+barcode and choose the correct SR/warehouse when the item/unit is ambiguous. A failed scan must not
+insert a receiving row. Separately cancel a partially picked combined list and void the DN; verify
+all source reservations are released without a stock posting. Warehouse reports must count each
+combined DN once and identify every source.
+
 **Step-by-step workflow**:
 
-1. **Create** from approved Stock Requests → one Draft delivery note per allocated source warehouse.
+1. **Create** from approved Stock Requests → one Draft delivery note for the selected requesting/fulfilling business-unit pair, with the source warehouse retained on each allocation line.
 2. **Confirm** → status Confirmed. Locks the item list.
-3. **Queue Picking** → opens a dialog to assign one or more pickers; this creates a linked Pick List (section 14) and the status becomes Queued for Picking, then Picking in Progress once picking actually starts.
+3. **Queue Picking** → opens a dialog to assign one or more pickers and optionally restrict locations per source warehouse; this creates one combined Pick List (section 14). The status becomes Queued for Picking, then Picking in Progress once picking actually starts. Verify both warehouse lines and their location maps.
 4. Once the pick list is fully picked and marked done, the delivery automatically becomes Dispatch Ready — there is no separate button for this.
 5. **Confirm Dispatch** → opens a dialog to capture driver name, signature, helper name, plate number, and delivery time. Status becomes Dispatched. This is the point of no return for most edits.
 6. **Receiving** — depends on how the delivery is set up:

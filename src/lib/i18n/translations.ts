@@ -4294,6 +4294,21 @@ export type TranslationKeys = {
     lookupFailed: string;
     ambiguousUnit: string;
     ambiguousItem: string;
+    chooseDeliveryNoteLine: string;
+    chooseDeliveryNoteLineHint: string;
+    selectedDeliveryNoteLineInvalid: string;
+    receivingScanForbidden: string;
+    startReceivingFirst: string;
+    deliveryNoteLineQuantity: string;
+    scannedBatch: string;
+    sourceBatchAmbiguous: string;
+    invalidReceivingReview: string;
+    scanQuantityRequired: string;
+    receivingScanRecorded: string;
+    receivingScanOverage: string;
+    receivingScanUnexpected: string;
+    confirmReceivingOverage: string;
+    confirmReceivingOverageHint: string;
     deliveryNoteNotFound: string;
     unexpectedItemNotFound: string;
     unexpectedItemReviewed: string;
@@ -5386,7 +5401,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       contextRequiredError: "Select a business unit before managing warehouses.",
     },
     pickAllocationScope: {
-      scopeInvalid: "Choose an active location in the fulfilling warehouse.",
+      scopeInvalid: "Choose an active location in its source warehouse.",
       insufficient:
         "There is not enough eligible stock in this scope. Choose a wider scope or reduce the requested quantity.",
       sourceUnavailable: "A stock source changed. Refresh availability and retry.",
@@ -5398,7 +5413,7 @@ export const translations: Record<Locale, TranslationKeys> = {
 
       title: "Allocation location (optional)",
       description:
-        "Leave empty to use the whole warehouse. Selecting a location includes its eligible descendants; FIFO still applies across all selected sources.",
+        "Leave a warehouse location empty to use that whole warehouse. Selecting a location includes its eligible descendants. FIFO applies within each warehouse's selected scope.",
     },
     warehouseLocationsPage: {
       deleteLocation: "Delete location",
@@ -9159,7 +9174,6 @@ export const translations: Record<Locale, TranslationKeys> = {
       allocationExceedsAvailable:
         "Allocated quantity for {item} exceeds the allowed maximum ({quantity}).",
       createSuccess: "Delivery note created",
-      createSuccessCount: "Created {count} warehouse-specific delivery note(s)",
       noEligibleLines: "No eligible stock transfer lines found for this source business unit",
       cancel: "Cancel",
       create: "Create",
@@ -9168,6 +9182,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       loadingDetails: "Loading details...",
       loadDetailsError: "Unable to load delivery note details.",
       source: "Source",
+      sourceWarehouse: "Source warehouse",
       destination: "Destination",
       request: "Request",
       unit: "Unit",
@@ -9209,6 +9224,9 @@ export const translations: Record<Locale, TranslationKeys> = {
         "Unable to create delivery note. Please review allocated quantities and try again.",
       selectedBatchInsufficient:
         "A selected batch no longer has enough inventory. Reduce the allocation or edit the stock request batch.",
+      wholePackageAllocation: "Allocate whole boxes or packages.",
+      allocationChanged:
+        "Stock requests were allocated while this form was open. Refresh and review the remaining quantities before trying again.",
       confirmTitle: "Confirm Delivery Note",
       queuePickingTitle: "Queue Picking",
       dispatchTitle: "Dispatch Delivery Note",
@@ -9231,6 +9249,27 @@ export const translations: Record<Locale, TranslationKeys> = {
       lookupFailed: "Could not identify the item. Try scanning again.",
       ambiguousUnit: "This code matches multiple item units. Scan the full QR code on the box.",
       ambiguousItem: "This code matches multiple items. Scan the full QR code on the box.",
+      chooseDeliveryNoteLine: "Choose a delivery note line",
+      chooseDeliveryNoteLineHint:
+        "This scan matches more than one line. Choose the stock request and source warehouse for this box.",
+      selectedDeliveryNoteLineInvalid:
+        "The selected delivery note line no longer matches this scan. Refresh the note or scan the correct batch.",
+      receivingScanForbidden:
+        "You are not permitted to record receiving scans for this delivery note.",
+      startReceivingFirst: "Start receiving before recording scans.",
+      deliveryNoteLineQuantity: "{received} of {dispatched} received",
+      scannedBatch: "Scanned batch {batch}",
+      sourceBatchAmbiguous:
+        "This batch code matches multiple source batches. Review the source batches before accepting this item.",
+      invalidReceivingReview:
+        "Check the receiving review notes and try again. Notes can contain up to 4,000 characters.",
+      scanQuantityRequired: "The scanned code must include a positive quantity.",
+      receivingScanRecorded: "Item received",
+      receivingScanOverage: "Item received with overage noted",
+      receivingScanUnexpected: "Unexpected item recorded for review",
+      confirmReceivingOverage: "Confirm overage",
+      confirmReceivingOverageHint:
+        "This scan will put the item over the dispatched quantity. Confirm to record the overage.",
       deliveryNoteNotFound: "The delivery note could not be found.",
       unexpectedItemNotFound:
         "This unexpected item scan could not be found. Refresh and try again.",
@@ -9275,6 +9314,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       itemDetails: "Item Details",
       stockRequest: "Stock Transfer",
       item: "Item",
+      sourceWarehouse: "Source warehouse",
       uom: "UOM",
       allocated: "Allocated",
       picked: "Picked",
@@ -12986,7 +13026,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       contextRequiredError: "管理仓库前，请先选择业务单位。",
     },
     pickAllocationScope: {
-      scopeInvalid: "请选择履约仓库中的有效库位。",
+      scopeInvalid: "请在对应来源仓库内选择有效库位。",
       insufficient: "此范围内可分配库存不足。请选择更大的范围或减少申请数量。",
       sourceUnavailable: "库存来源已变更。请刷新可用库存后重试。",
       alreadyActive: "此送货单已有进行中的拣货单，请打开该拣货单继续。",
@@ -12996,7 +13036,7 @@ export const translations: Record<Locale, TranslationKeys> = {
 
       title: "分配库位（可选）",
       description:
-        "留空使用整个仓库。选择库位后会包含符合条件的下级库位；所有选定来源仍遵循先进先出。",
+        "不选库位时使用对应仓库的全部范围。选择库位后包含符合条件的下级库位。各仓库在所选范围内遵循先进先出。",
     },
     warehouseLocationsPage: {
       deleteLocation: "删除库位",
@@ -15642,7 +15682,8 @@ export const translations: Record<Locale, TranslationKeys> = {
       totalOnHand: "现有库存合计",
       totalAvailable: "可用数量合计",
       reconciliation: "现有 {onHand} − 预留 {reserved} = 可用 {available}",
-      reconciliationWithPutaway: "现有 {onHand} − 预留 {reserved} − 待上架 {putaway} = 可用 {available}",
+      reconciliationWithPutaway:
+        "现有 {onHand} − 预留 {reserved} − 待上架 {putaway} = 可用 {available}",
       locationOrBatch: "库位 / 批次",
       warehouseTotal: "合计",
       locationSubtotal: "小计",
@@ -16594,7 +16635,6 @@ export const translations: Record<Locale, TranslationKeys> = {
       retryInventoryAvailability: "重试",
       allocationExceedsAvailable: "{item} 的分配数量超过允许的最大值（{quantity}）。",
       createSuccess: "送货单已创建",
-      createSuccessCount: "已创建 {count} 张按仓库拆分的送货单",
       noEligibleLines: "该来源业务单元没有符合条件的库存调拨行项目",
       cancel: "取消",
       create: "创建",
@@ -16603,6 +16643,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       loadingDetails: "正在加载详情...",
       loadDetailsError: "无法加载送货单详情。",
       source: "来源",
+      sourceWarehouse: "来源仓库",
       destination: "目的地",
       request: "申请单",
       unit: "单位",
@@ -16641,6 +16682,8 @@ export const translations: Record<Locale, TranslationKeys> = {
       startReceivingError: "开始送货单接收失败",
       createError: "无法创建送货单。请检查分配数量后重试。",
       selectedBatchInsufficient: "所选批次的库存已不足。请减少分配数量或修改库存申请中的批次。",
+      wholePackageAllocation: "请按整箱或整包分配。",
+      allocationChanged: "此表单打开期间，库存申请已分配。请刷新并核对剩余数量后重试。",
       confirmTitle: "确认送货单",
       queuePickingTitle: "加入拣货",
       dispatchTitle: "发运送货单",
@@ -16659,6 +16702,22 @@ export const translations: Record<Locale, TranslationKeys> = {
       lookupFailed: "无法识别商品。请重新扫描。",
       ambiguousUnit: "此代码匹配多个商品单位。请扫描箱子上的完整二维码。",
       ambiguousItem: "此代码匹配多个商品。请扫描箱子上的完整二维码。",
+      chooseDeliveryNoteLine: "选择送货单行项目",
+      chooseDeliveryNoteLineHint: "此扫描匹配多个行项目。请选择该箱对应的库存申请和来源仓库。",
+      selectedDeliveryNoteLineInvalid:
+        "所选送货单行项目与此扫描不符。请刷新送货单或扫描正确的批次。",
+      receivingScanForbidden: "您无权为此送货单记录收货扫描。",
+      startReceivingFirst: "请先开始收货，再记录收货扫描。",
+      deliveryNoteLineQuantity: "已收 {received}，应收 {dispatched}",
+      scannedBatch: "已扫描批次 {batch}",
+      sourceBatchAmbiguous: "此批次编号匹配多个来源批次。请核对来源批次后再接收此商品。",
+      invalidReceivingReview: "请检查收货审核备注后重试。备注最多可包含 4,000 个字符。",
+      scanQuantityRequired: "扫描的代码必须包含大于零的数量。",
+      receivingScanRecorded: "已收货",
+      receivingScanOverage: "已记录收货及超收",
+      receivingScanUnexpected: "已记录意外商品，等待审核",
+      confirmReceivingOverage: "确认超收",
+      confirmReceivingOverageHint: "此扫描将使实收数量超过发运数量。请确认以记录超收。",
       deliveryNoteNotFound: "找不到该送货单。",
       unexpectedItemNotFound: "找不到此意外商品扫描记录。请刷新后重试。",
       unexpectedItemReviewed: "此意外商品已审核，无法移除。",
@@ -16698,6 +16757,7 @@ export const translations: Record<Locale, TranslationKeys> = {
       itemDetails: "商品明细",
       stockRequest: "库存调拨",
       item: "商品",
+      sourceWarehouse: "来源仓库",
       uom: "单位",
       allocated: "已分配",
       picked: "已拣货",

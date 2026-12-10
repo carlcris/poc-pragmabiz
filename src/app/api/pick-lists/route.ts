@@ -1,11 +1,14 @@
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requirePermission } from "@/lib/auth";
 import { RESOURCES } from "@/constants/resources";
-import { fetchDeliveryNoteHeader } from "../delivery-notes/_lib";
+import {
+  DELIVERY_NOTE_SOURCE_WAREHOUSE_SELECT,
+  fetchDeliveryNoteHeader,
+} from "../delivery-notes/_lib";
 import { notifyBusinessUnits } from "@/app/api/_lib/workflow-notifications";
 import {
-  type BatchAllocationMode,
   createPickListForDn,
   fetchPickList,
   getPickListAuthContext,
@@ -14,13 +17,38 @@ import {
   type PickListStatus,
 } from "./_lib";
 
-type CreatePickListBody = {
-  dnId?: string;
-  pickerUserIds?: string[];
-  notes?: string;
-  batchAllocationMode?: BatchAllocationMode;
-  locationScopeId?: string;
-};
+const createPickListSchema = z
+  .object({
+    dnId: z.string().uuid(),
+    pickerUserIds: z.array(z.string().uuid()).min(1).max(100),
+    notes: z.string().trim().max(4000).optional(),
+    batchAllocationMode: z.enum(["single_sufficient", "split"]).default("split"),
+    locationScopes: z
+      .array(
+        z
+          .object({
+            warehouseId: z.string().uuid(),
+            locationId: z.string().uuid(),
+          })
+          .strict()
+      )
+      .max(100)
+      .optional(),
+  })
+  .strict()
+  .superRefine((body, context) => {
+    const warehouses = new Set<string>();
+    for (const scope of body.locationScopes ?? []) {
+      if (warehouses.has(scope.warehouseId)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["locationScopes"],
+          message: "Duplicate warehouse scope",
+        });
+      }
+      warehouses.add(scope.warehouseId);
+    }
+  });
 type PickListApiRecord = Record<string, unknown>;
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -30,8 +58,6 @@ const parsePositiveInt = (value: string | null, fallback: number) => {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 };
-
-const BATCH_ALLOCATION_MODES = new Set<BatchAllocationMode>(["single_sufficient", "split"]);
 
 const CREATE_PICK_LIST_ERROR: Record<string, { message: string; status: number }> = {
   PICK_ALLOCATION_SCOPE_INVALID: {
@@ -141,10 +167,7 @@ async function GETHandler(request: NextRequest) {
         fulfilling_business_unit_id,
         requesting_warehouse_id,
         fulfilling_warehouse_id,
-        fulfilling_warehouse:warehouses!delivery_notes_fulfilling_warehouse_id_fkey(
-          warehouse_code,
-          warehouse_name
-        )
+        delivery_note_items(is_voided, ${DELIVERY_NOTE_SOURCE_WAREHOUSE_SELECT})
       ),
       delivery_note_item_picks(
         id,
@@ -282,32 +305,20 @@ async function POSTHandler(request: NextRequest) {
     const auth = await getPickListAuthContext();
     if (auth instanceof NextResponse) return auth;
 
-    const body = (await request.json().catch(() => ({}))) as CreatePickListBody;
-    const dnId = body.dnId?.trim();
-    if (!dnId) {
-      return NextResponse.json({ error: "dnId is required" }, { status: 400 });
-    }
-
-    const uniquePickers = Array.from(
-      new Set((body.pickerUserIds || []).map((id) => id.trim()).filter(Boolean))
-    );
-    if (uniquePickers.length === 0) {
-      return NextResponse.json({ error: "At least one picker must be assigned" }, { status: 400 });
-    }
-
-    if (
-      body.locationScopeId &&
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.locationScopeId)
-    ) {
+    const parsed = createPickListSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      const invalidScope = parsed.error.issues.some((issue) => issue.path[0] === "locationScopes");
       return NextResponse.json(
-        { error: "Invalid allocation location", code: "PICK_ALLOCATION_SCOPE_INVALID" },
+        {
+          error: invalidScope ? "Invalid allocation locations" : "Invalid pick list details",
+          code: invalidScope ? "PICK_ALLOCATION_SCOPE_INVALID" : "PICK_LIST_INVALID_INPUT",
+        },
         { status: 400 }
       );
     }
-    const batchAllocationMode = body.batchAllocationMode ?? "split";
-    if (!BATCH_ALLOCATION_MODES.has(batchAllocationMode)) {
-      return NextResponse.json({ error: "Invalid batch allocation mode" }, { status: 400 });
-    }
+    const body = parsed.data;
+    const dnId = body.dnId;
+    const uniquePickers = [...new Set(body.pickerUserIds)];
 
     const header = await fetchDeliveryNoteHeader(auth.supabase, auth.companyId, dnId);
     if (!header) {
@@ -329,12 +340,10 @@ async function POSTHandler(request: NextRequest) {
         userId: auth.userId,
         currentBusinessUnitId: auth.currentBusinessUnitId,
         dnId,
-        dnBusinessUnitId: header.business_unit_id,
-        fulfillingWarehouseId: header.fulfilling_warehouse_id,
         pickerUserIds: uniquePickers,
         notes: body.notes?.trim() || null,
-        batchAllocationMode,
-        locationScopeId: body.locationScopeId,
+        batchAllocationMode: body.batchAllocationMode,
+        locationScopes: body.locationScopes,
       });
     } catch (createPickListError) {
       console.error("Failed to create pick list", createPickListError);

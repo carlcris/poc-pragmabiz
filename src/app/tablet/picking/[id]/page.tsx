@@ -72,6 +72,7 @@ type LineView = {
   id: string;
   barcode: string;
   displayName: string;
+  warehouseCode: string | null;
   uomLabel: string;
   requiredQty: number;
   pickedQty: number;
@@ -81,6 +82,7 @@ type LineView = {
 type ScannedItem = {
   lineId: string;
   locationName: string;
+  warehouseName: string;
   batchCode: string;
   batchLocationSku: string;
   isMismatch: boolean;
@@ -185,6 +187,7 @@ export default function TabletPickingDetailPage() {
         id: item.id,
         barcode: unitOption?.barcode || "",
         displayName: item.items?.item_name || item.items?.item_code || item.item_id,
+        warehouseCode: one(item.delivery_note_items)?.fulfilling_warehouse?.warehouse_code ?? null,
         uomLabel,
         requiredQty: allocatedQty,
         pickedQty: pickedValue,
@@ -231,6 +234,7 @@ export default function TabletPickingDetailPage() {
       setCurrentItem({
         lineId: matchedLine.id,
         locationName: resolved.source.locationName,
+        warehouseName: resolved.source.warehouseName,
         batchCode: resolved.source.batchCode,
         batchLocationSku: resolved.batchLocationSku,
         isMismatch: resolved.isMismatch,
@@ -480,7 +484,9 @@ export default function TabletPickingDetailPage() {
         subtitle={pickList?.pick_list_no || "Pick List"}
         showBack={true}
         backHref="/tablet/picking"
-        warehouseName="Main Warehouse"
+        warehouseName={pickList?.delivery_notes?.fulfilling_warehouses
+          .map((warehouse) => warehouse.warehouse_code)
+          .join(", ")}
       />
 
       <div className="space-y-4 p-4 pb-24">
@@ -696,7 +702,9 @@ export default function TabletPickingDetailPage() {
                         <div>
                           Location:{" "}
                           <span className="font-semibold text-blue-900">
-                            {currentItem.locationName}
+                            {[currentItem.warehouseName, currentItem.locationName]
+                              .filter(Boolean)
+                              .join(" / ")}
                           </span>
                         </div>
                       ) : null}
@@ -802,6 +810,7 @@ export default function TabletPickingDetailPage() {
                       <div className="flex-1">
                         <div className="text-sm font-medium text-gray-900">{line.displayName}</div>
                         <div className="text-xs text-gray-500">
+                          {line.warehouseCode && `${line.warehouseCode} · `}
                           Remaining: {Math.max(0, line.requiredQty - line.pickedQty)}{" "}
                           {line.uomLabel}
                         </div>
@@ -838,6 +847,7 @@ export default function TabletPickingDetailPage() {
                             {line.displayName}
                           </div>
                           <div className="text-xs text-green-700">
+                            {line.warehouseCode && `${line.warehouseCode} · `}
                             Picked: {line.pickedQty} {line.uomLabel}
                             {skuText ? ` | ${skuText}` : ""}
                           </div>

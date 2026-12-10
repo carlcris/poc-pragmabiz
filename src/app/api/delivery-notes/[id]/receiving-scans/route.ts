@@ -36,7 +36,12 @@ const receivingScanFailure = (
     case "Only the receiving business unit can record receiving scans":
       return { status: 403, code: "DELIVERY_NOTE_RECEIVING_FORBIDDEN", error: message };
     case "Start receiving before recording scans":
-      return { status: 409, code: "DELIVERY_NOTE_RECEIVING_NOT_STARTED", error: message };
+    case "DELIVERY_NOTE_RECEIVING_NOT_STARTED":
+      return {
+        status: 409,
+        code: "DELIVERY_NOTE_RECEIVING_NOT_STARTED",
+        error: t("startReceivingFirst"),
+      };
     case "Item not found":
       return {
         status: 400,
@@ -45,6 +50,18 @@ const receivingScanFailure = (
       };
     case "Multiple delivery note lines match this item. Scan a unit-specific barcode.":
       return { status: 409, code: "DELIVERY_NOTE_RECEIVING_AMBIGUOUS_ITEM", error: message };
+    case "DELIVERY_NOTE_RECEIVING_LINE_INVALID":
+      return {
+        status: 409,
+        code: "DELIVERY_NOTE_RECEIVING_LINE_INVALID",
+        error: t("selectedDeliveryNoteLineInvalid"),
+      };
+    case "DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS":
+      return {
+        status: 409,
+        code: "DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS",
+        error: t("chooseDeliveryNoteLineHint"),
+      };
     default:
       return {
         status: 500,
@@ -100,7 +117,7 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
       return NextResponse.json(
         {
           code: "DELIVERY_NOTE_RECEIVING_NOT_STARTED",
-          error: "Start receiving before recording scans",
+          error: t("startReceivingFirst"),
         },
         { status: 409 }
       );
@@ -137,14 +154,34 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
       p_notes: body.notes || null,
       p_batch_number: identity.batchNumber,
       p_location_id: identity.locationId,
+      p_delivery_note_item_id: body.deliveryNoteItemId ?? null,
     });
     const transactionEntryFailure = knownTransactionEntryErrorResponse(error);
     if (transactionEntryFailure) return transactionEntryFailure;
 
     if (error) {
       console.error("Error recording delivery note receiving scan:", error);
+      if (error.code === "42501") {
+        return NextResponse.json(
+          { code: "DELIVERY_NOTE_RECEIVING_FORBIDDEN", error: t("receivingScanForbidden") },
+          { status: 403 }
+        );
+      }
       const { status, ...failure } = receivingScanFailure(error.message, t);
-      return NextResponse.json(failure, { status });
+      return NextResponse.json(
+        failure.code === "DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS"
+          ? {
+              ...failure,
+              details: {
+                itemId: identity.itemId,
+                itemUnitOptionId: identity.itemUnitOptionId,
+                batchNumber: identity.batchNumber,
+                locationId: identity.locationId,
+              },
+            }
+          : failure,
+        { status }
+      );
     }
 
     const deliveryNote = await fetchDeliveryNote(

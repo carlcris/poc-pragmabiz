@@ -135,6 +135,7 @@ const deliveryNote: DeliveryNote = {
   status: "dispatched",
   requesting_warehouse_id: null,
   fulfilling_warehouse_id: "fulfilling-warehouse",
+  fulfilling_warehouses: [],
   confirmed_at: null,
   picking_started_at: null,
   picking_started_by: null,
@@ -226,6 +227,40 @@ it.each([
 );
 
 describe("delivery-note transfer business-unit labels", () => {
+  it("lists both source warehouses on the same delivery note", () => {
+    const warehouseAddress = {
+      address_line1: null,
+      address_line2: null,
+      city: null,
+      state: null,
+      postal_code: null,
+      country: null,
+    };
+    mocks.rows = [
+      {
+        ...deliveryNote,
+        fulfilling_warehouse_id: null,
+        fulfilling_warehouses: [
+          {
+            id: "first",
+            warehouse_code: "WH-01",
+            warehouse_name: "First warehouse",
+            ...warehouseAddress,
+          },
+          {
+            id: "second",
+            warehouse_code: "WH-02",
+            warehouse_name: "Second warehouse",
+            ...warehouseAddress,
+          },
+        ],
+      },
+    ];
+
+    const html = renderToStaticMarkup(<DeliveryNotesPage />);
+    expect(html).toContain("WH-01, WH-02");
+    expect(html.match(/DN-TRANSFER-001/g)).toHaveLength(1);
+  });
   it.each(["requesting-bu", "fulfilling-bu"])(
     "shows only the other branch with access only to %s",
     (businessUnitId) => {
@@ -356,6 +391,7 @@ const noteWithOverage: DeliveryNote = {
       sr_item_id: "stock-request-line",
       requesting_warehouse_id: "requesting-warehouse",
       fulfilling_warehouse_id: "fulfilling-warehouse",
+      picked_source_warehouse_ids: [],
       item_id: "item",
       uom_id: "unit",
       allocated_qty: 10,

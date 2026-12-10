@@ -15,18 +15,20 @@ type PickListReportRow = {
     | {
         id: string;
         dn_no: string | null;
-        fulfilling_warehouse_id: string | null;
       }
     | {
         id: string;
         dn_no: string | null;
-        fulfilling_warehouse_id: string | null;
       }[]
     | null;
   pick_list_items?:
     | {
         id: string;
         dn_item_id: string;
+        delivery_note_items?:
+          | { fulfilling_warehouse_id: string }
+          | { fulfilling_warehouse_id: string }[]
+          | null;
         allocated_qty: number | string | null;
         picked_qty: number | string | null;
         short_qty: number | string | null;
@@ -185,8 +187,11 @@ async function GETHandler(request: NextRequest) {
           started_at,
           completed_at,
           created_at,
-          delivery_notes!inner(id, dn_no, fulfilling_warehouse_id),
-          pick_list_items(id, dn_item_id, allocated_qty, picked_qty, short_qty),
+          delivery_notes!inner(id, dn_no),
+          pick_list_items!inner(
+            id, dn_item_id, allocated_qty, picked_qty, short_qty,
+            delivery_note_items!inner(fulfilling_warehouse_id)
+          ),
           pick_list_assignees(
             user_id,
             users:users!pick_list_assignees_user_id_fkey(id, email, first_name, last_name)
@@ -213,7 +218,10 @@ async function GETHandler(request: NextRequest) {
         .range(from, from + CHUNK_SIZE - 1);
 
       if (warehouseId) {
-        query = query.eq("delivery_notes.fulfilling_warehouse_id", warehouseId);
+        query = query.eq(
+          "pick_list_items.delivery_note_items.fulfilling_warehouse_id",
+          warehouseId
+        );
       }
 
       const { data, error } = await query;
@@ -244,8 +252,10 @@ async function GETHandler(request: NextRequest) {
     const userIds = new Set<string>();
 
     for (const pl of pickLists) {
-      const dn = pickOne(pl.delivery_notes);
-      if (dn?.fulfilling_warehouse_id) warehouseIds.add(dn.fulfilling_warehouse_id);
+      for (const line of pl.pick_list_items ?? []) {
+        const source = pickOne(line.delivery_note_items);
+        if (source) warehouseIds.add(source.fulfilling_warehouse_id);
+      }
       for (const assignee of pl.pick_list_assignees || []) {
         if (assignee.user_id) userIds.add(assignee.user_id);
         const assigneeUser = pickOne(assignee.users);
@@ -306,11 +316,12 @@ async function GETHandler(request: NextRequest) {
     let cycleCount = 0;
 
     for (const pl of pickLists) {
-      const dn = pickOne(pl.delivery_notes);
-      const plWarehouseId = dn?.fulfilling_warehouse_id || null;
-      const plWarehouse = plWarehouseId ? warehouseMap.get(plWarehouseId) : null;
       const plItems = asArray(pl.pick_list_items);
-      const pickRows = asArray(pl.delivery_note_item_picks).filter((r) => !r.deleted_at);
+      const includedDnItemIds = new Set(plItems.map((line) => line.dn_item_id));
+      const pickRows = asArray(pl.delivery_note_item_picks).filter(
+        (row) =>
+          !row.deleted_at && (!warehouseId || includedDnItemIds.has(row.delivery_note_item_id))
+      );
       const lineByPickListItemId = new Map(plItems.map((i) => [i.id, i] as const));
 
       // Apply picker filter at pick-list inclusion level when pick rows exist
@@ -383,51 +394,63 @@ async function GETHandler(request: NextRequest) {
       trend.shortQty += listShortQty;
       dailyTrendMap.set(trendKey, trend);
 
-      // Warehouse grouping (list-level metrics)
-      const warehouseKey = plWarehouseId || "unknown";
-      const warehouseAgg = warehouseGroupMap.get(warehouseKey) || {
-        groupKey: warehouseKey,
-        groupType: "warehouse" as const,
-        pickerUserId: null,
-        pickerName: null,
-        warehouseId: plWarehouseId,
-        warehouseCode: plWarehouse?.warehouse_code || null,
-        warehouseName: plWarehouse?.warehouse_name || "Unknown Warehouse",
-        pickListCount: 0,
-        lineCount: 0,
-        shortLineCount: 0,
-        allocatedQty: 0,
-        pickedQty: 0,
-        shortQty: 0,
-        totalPickSeconds: 0,
-        cycleCount: 0,
-        firstStartedAt: null,
-        lastCompletedAt: null,
-        lineIds: new Set<string>(),
-      };
-      warehouseAgg.pickListCount += 1;
-      warehouseAgg.lineCount += listLineCount;
-      warehouseAgg.shortLineCount += listShortLineCount;
-      warehouseAgg.allocatedQty += listAllocatedQty;
-      warehouseAgg.pickedQty += listPickedQty;
-      warehouseAgg.shortQty += listShortQty;
-      if (listDurationSeconds > 0) {
-        warehouseAgg.totalPickSeconds += listDurationSeconds;
-        warehouseAgg.cycleCount += 1;
+      // A combined list contributes once to each source warehouse, while the
+      // document-level summary above counts the list only once.
+      const warehouseLines = new Map<string, typeof plItems>();
+      for (const line of plItems) {
+        const sourceId = pickOne(line.delivery_note_items)?.fulfilling_warehouse_id ?? "unknown";
+        const lines = warehouseLines.get(sourceId) ?? [];
+        lines.push(line);
+        warehouseLines.set(sourceId, lines);
       }
-      if (
-        pl.started_at &&
-        (!warehouseAgg.firstStartedAt || pl.started_at < warehouseAgg.firstStartedAt)
-      ) {
-        warehouseAgg.firstStartedAt = pl.started_at;
+      for (const [warehouseKey, lines] of warehouseLines) {
+        const source = warehouseMap.get(warehouseKey);
+        const warehouseAgg = warehouseGroupMap.get(warehouseKey) || {
+          groupKey: warehouseKey,
+          groupType: "warehouse" as const,
+          pickerUserId: null,
+          pickerName: null,
+          warehouseId: source?.id ?? null,
+          warehouseCode: source?.warehouse_code ?? null,
+          warehouseName: source?.warehouse_name ?? "Unknown Warehouse",
+          pickListCount: 0,
+          lineCount: 0,
+          shortLineCount: 0,
+          allocatedQty: 0,
+          pickedQty: 0,
+          shortQty: 0,
+          totalPickSeconds: 0,
+          cycleCount: 0,
+          firstStartedAt: null,
+          lastCompletedAt: null,
+          lineIds: new Set<string>(),
+        };
+        warehouseAgg.pickListCount += 1;
+        warehouseAgg.lineCount += lines.length;
+        for (const line of lines) {
+          warehouseAgg.allocatedQty += toNumber(line.allocated_qty);
+          warehouseAgg.pickedQty += toNumber(line.picked_qty);
+          warehouseAgg.shortQty += toNumber(line.short_qty);
+          if (toNumber(line.short_qty) > 0) warehouseAgg.shortLineCount += 1;
+        }
+        if (listDurationSeconds > 0) {
+          warehouseAgg.totalPickSeconds += listDurationSeconds;
+          warehouseAgg.cycleCount += 1;
+        }
+        if (
+          pl.started_at &&
+          (!warehouseAgg.firstStartedAt || pl.started_at < warehouseAgg.firstStartedAt)
+        ) {
+          warehouseAgg.firstStartedAt = pl.started_at;
+        }
+        if (
+          pl.completed_at &&
+          (!warehouseAgg.lastCompletedAt || pl.completed_at > warehouseAgg.lastCompletedAt)
+        ) {
+          warehouseAgg.lastCompletedAt = pl.completed_at;
+        }
+        warehouseGroupMap.set(warehouseKey, warehouseAgg);
       }
-      if (
-        pl.completed_at &&
-        (!warehouseAgg.lastCompletedAt || pl.completed_at > warehouseAgg.lastCompletedAt)
-      ) {
-        warehouseAgg.lastCompletedAt = pl.completed_at;
-      }
-      warehouseGroupMap.set(warehouseKey, warehouseAgg);
 
       // Picker grouping (prefer actual pick rows; fallback to assignee if no pick rows)
       const pickerLineIdsMap = new Map<string, Set<string>>();

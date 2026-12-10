@@ -174,3 +174,43 @@ describe.each(endpoints)("accept $name receiving", (endpoint) => {
     }
   });
 });
+
+describe("multi-source unexpected receipt review", () => {
+  const request = (body: unknown = { notes: "Reviewed" }) =>
+    acceptException(
+      new NextRequest("http://localhost/api/delivery-notes/dn/accept", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ id: "dn", exceptionId: "exception" }) }
+    );
+  it("keeps an ambiguous source batch recoverable without exposing SQL", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mocks.rpc.mockResolvedValue({
+      data: null,
+      error: { code: "P0001", message: "DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS" },
+    });
+    const response = await request();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS" });
+    expect(mocks.detail).not.toHaveBeenCalled();
+  });
+  it("keeps unexpected P0001 failures generic and server-side", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mocks.rpc.mockResolvedValue({
+      data: null,
+      error: { code: "P0001", message: "private SQL details" },
+    });
+    const response = await request();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Failed to accept receiving exception" });
+  });
+  it.each([{ notes: "x".repeat(4001) }, { notes: 12 }, { sourceWarehouseId: "unexpected" }])(
+    "bounds review payloads before mutation",
+    async (body) => {
+      const response = await request(body);
+      expect(response.status).toBe(400);
+      expect(mocks.rpc).not.toHaveBeenCalled();
+    }
+  );
+});

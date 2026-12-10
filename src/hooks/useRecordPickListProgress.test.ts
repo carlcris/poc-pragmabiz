@@ -26,9 +26,9 @@ it("refreshes active picking and reservation views, stales both location caches,
     ["delivery-notes", "dn"],
     ["inventory-reservations", "bu"],
     ["warehouse-dashboard", "operations-overview", "bu"],
-    ["item-locations", "item"],
-    ["warehouse-locations", "wh", "detail", "source"],
-    ["warehouse-locations", "wh", "detail", "destination"],
+    ["item-locations", "item", "bu", "tree", "source-a", "rack", 1],
+    ["warehouse-locations", "source-a", "detail", "parent-rack"],
+    ["warehouse-locations", "source-b", "detail", "parent-rack"],
   ];
   const observations = activeKeys.map((queryKey) => {
     client.setQueryData(queryKey, "before");
@@ -37,20 +37,38 @@ it("refreshes active picking and reservation views, stales both location caches,
     return { observer, queryFn, unsubscribe: observer.subscribe(() => {}) };
   });
   const inactiveKeys = [
-    ["warehouse-locations", "wh", "children", "root", 1],
+    ["warehouse-locations", "source-b", "children", "root", 1],
+    ["warehouse-locations", "previous-source", "detail", "parent-rack"],
     ["item-location-batch-report"],
-    ["lookups", "stock-request-batches", "item"],
+    ["lookups", "stock-request-batches", "bu", "item", "", 1],
     ["expired-batches-report"],
   ];
   inactiveKeys.forEach((key) => client.setQueryData(key, "cached"));
-  client.setQueryData(["suppliers"], "unchanged");
+  const unrelatedKeys = [
+    ["suppliers"],
+    ["warehouse-locations", "unrelated", "detail", "parent-rack"],
+    ["item-locations", "other-item", "bu", "tree", "source-a", "rack", 1],
+  ];
+  unrelatedKeys.forEach((key) => client.setQueryData(key, "unchanged"));
+  client.setQueryData(["pick-lists", "list-id"], {
+    id: "list-id",
+    business_unit_id: "bu",
+    delivery_note_item_picks: [{ item_id: "item", source_warehouse_id: "previous-source" }],
+  });
   useRecordPickListProgress("list-id");
-  await state.onSuccess!({ id: "list-id" } as PickList);
+  await state.onSuccess!({
+    id: "list-id",
+    business_unit_id: "bu",
+    pick_list_items: [
+      { item_id: "item", delivery_note_items: { fulfilling_warehouse_id: "source-a" } },
+      { item_id: "item", delivery_note_items: { fulfilling_warehouse_id: "source-b" } },
+    ],
+  } as PickList);
   observations.forEach(({ observer, queryFn, unsubscribe }) => {
     expect(queryFn).toHaveBeenCalledTimes(1);
     expect(observer.getCurrentResult().data).toBe("after");
     unsubscribe();
   });
   inactiveKeys.forEach((key) => expect(client.getQueryState(key)?.isInvalidated).toBe(true));
-  expect(client.getQueryState(["suppliers"])?.isInvalidated).toBe(false);
+  unrelatedKeys.forEach((key) => expect(client.getQueryState(key)?.isInvalidated).toBe(false));
 });

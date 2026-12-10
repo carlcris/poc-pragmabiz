@@ -292,3 +292,76 @@ describe("identify before unexpected-item confirmation", () => {
     vi.restoreAllMocks();
   });
 });
+
+describe("combined-DN receiving line selection", () => {
+  it("returns actionable ambiguity and already-resolved identity without another lookup", async () => {
+    mocks.rpc.mockResolvedValue({
+      data: null,
+      error: { message: "DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS" },
+    });
+    const response = await post(recordScan, { ...scan, itemId, itemUnitOptionId: unitId });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: "DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS",
+      details: { itemId, itemUnitOptionId: unitId },
+    });
+    expect(mocks.from).not.toHaveBeenCalled();
+    expect(mocks.detail).not.toHaveBeenCalled();
+  });
+
+  it("passes an explicit eligible line to the transactional scanner", async () => {
+    const deliveryNoteItemId = "44444444-4444-4444-8444-444444444444";
+    const response = await post(recordScan, {
+      ...scan,
+      itemId,
+      itemUnitOptionId: unitId,
+      deliveryNoteItemId,
+    });
+    expect(response.status).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledWith(
+      "record_delivery_note_receiving_scan",
+      expect.objectContaining({ p_delivery_note_item_id: deliveryNoteItemId })
+    );
+  });
+
+  it("rejects an invalid line identity before a database call", async () => {
+    const response = await post(recordScan, { ...scan, itemId, deliveryNoteItemId: "not-a-uuid" });
+    expect(response.status).toBe(400);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it("maps stale or mismatched selected lines without exposing database text", async () => {
+    mocks.rpc.mockResolvedValue({
+      data: null,
+      error: { message: "DELIVERY_NOTE_RECEIVING_LINE_INVALID" },
+    });
+    const response = await post(recordScan, { ...scan, itemId });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "DELIVERY_NOTE_RECEIVING_LINE_INVALID" });
+  });
+});
+
+it.each([
+  [
+    { code: "42501", message: "private permission details" },
+    403,
+    "DELIVERY_NOTE_RECEIVING_FORBIDDEN",
+  ],
+  [
+    { code: "P0001", message: "DELIVERY_NOTE_RECEIVING_NOT_STARTED" },
+    409,
+    "DELIVERY_NOTE_RECEIVING_NOT_STARTED",
+  ],
+] as const)(
+  "keeps transactional receiving permission/start guards actionable",
+  async (error, status, code) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mocks.rpc.mockResolvedValue({ data: null, error });
+    const response = await post(recordScan, { ...scan, itemId });
+    expect(response.status).toBe(status);
+    const body = await response.json();
+    expect(body.code).toBe(code);
+    expect(JSON.stringify(body)).not.toContain("private permission details");
+    expect(mocks.detail).not.toHaveBeenCalled();
+  }
+);

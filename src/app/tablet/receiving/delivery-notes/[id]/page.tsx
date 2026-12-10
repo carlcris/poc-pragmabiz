@@ -1,7 +1,13 @@
 "use client";
 
-import { parseItemBatchQr, serializeItemBatchQr } from "@/lib/item-batch-qr";
+import {
+  extractReceivingScanCandidates,
+  parseReceivingScan,
+  type ParsedReceivingScan,
+} from "@/lib/delivery-notes/receiving-scan";
 import { getDeliveryNoteReceiveErrorMessage } from "@/lib/delivery-notes/receive-error-message";
+import { readReceivingLineChoice } from "@/lib/delivery-notes/receiving-line-choice";
+import { getApiErrorCode } from "@/lib/api";
 import { useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -24,6 +30,13 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -41,6 +54,7 @@ import type {
   DeliveryNoteItem,
   DeliveryNoteReceivingException,
   DeliveryNoteReceivingScan,
+  RecordDeliveryNoteReceivingScanPayload,
 } from "@/types/delivery-note";
 import type { ItemUnitOption } from "@/types/item";
 
@@ -55,124 +69,6 @@ const one = <T,>(value: T | T[] | null | undefined): T | null =>
 
 const normalizeScanValue = (value: string) => value.trim().toLowerCase();
 
-const extractScanCandidates = (rawScan: string) => {
-  const cleaned = rawScan.trim();
-  const values = new Set<string>();
-  if (!cleaned) return values;
-
-  values.add(cleaned);
-
-  try {
-    values.add(decodeURIComponent(cleaned));
-  } catch {}
-
-  try {
-    const parsed = JSON.parse(cleaned) as Record<string, unknown>;
-    const keys = ["id", "itemId", "item", "itemCode", "code", "barcode", "boxId", "box"];
-    for (const key of keys) {
-      const candidate = parsed[key];
-      if (typeof candidate === "string" && candidate.trim()) {
-        values.add(candidate.trim());
-      }
-    }
-  } catch {}
-
-  for (const token of cleaned.split(/[\s|,;]+/g)) {
-    if (token.trim()) values.add(token.trim());
-  }
-
-  return values;
-};
-
-type ParsedReceivingScan = {
-  qrCode: string;
-  boxId: string | null;
-  itemId: string | null;
-  itemUnitOptionId: string | null;
-  qty: number | null;
-  batchNumber: string | null;
-  locationId: string | null;
-};
-
-const parseReceivingScan = (rawScan: string): ParsedReceivingScan => {
-  const itemBatch = parseItemBatchQr(rawScan);
-  if (itemBatch) {
-    // Receiving stores the scanned label as its audit reference; repeated labels are allowed.
-    const reference = serializeItemBatchQr(itemBatch);
-    return {
-      qrCode: reference,
-      boxId: reference,
-      itemId: itemBatch.itemId,
-      itemUnitOptionId: null,
-      qty: 1,
-      batchNumber: itemBatch.batchNumber,
-      locationId: null,
-    };
-  }
-
-  const candidates = [rawScan.trim()];
-  try {
-    candidates.push(decodeURIComponent(rawScan.trim()));
-  } catch {}
-
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    try {
-      const parsed = JSON.parse(candidate) as Record<string, unknown>;
-      const boxId =
-        typeof parsed.boxId === "string" && parsed.boxId.trim()
-          ? parsed.boxId.trim()
-          : typeof parsed.box === "string" && parsed.box.trim()
-            ? parsed.box.trim()
-            : typeof parsed.id === "string" && parsed.id.trim()
-              ? parsed.id.trim()
-              : null;
-      const itemId =
-        typeof parsed.itemId === "string" && parsed.itemId.trim() ? parsed.itemId.trim() : null;
-      const itemUnitOptionId =
-        typeof parsed.itemUnitOptionId === "string" && parsed.itemUnitOptionId.trim()
-          ? parsed.itemUnitOptionId.trim()
-          : typeof parsed.unitOptionId === "string" && parsed.unitOptionId.trim()
-            ? parsed.unitOptionId.trim()
-            : null;
-      const qtyRaw = parsed.qty ?? parsed.quantity ?? parsed.totalQty ?? parsed.boxQty;
-      const qty = toNumber(
-        typeof qtyRaw === "string" || typeof qtyRaw === "number" ? qtyRaw : null
-      );
-      const batchNumber =
-        typeof parsed.batchNumber === "string" && parsed.batchNumber.trim()
-          ? parsed.batchNumber.trim()
-          : null;
-      const locationId =
-        typeof parsed.locationId === "string" && parsed.locationId.trim()
-          ? parsed.locationId.trim()
-          : typeof parsed.location === "string" && parsed.location.trim()
-            ? parsed.location.trim()
-            : null;
-
-      return {
-        qrCode: candidate,
-        boxId,
-        itemId,
-        itemUnitOptionId,
-        qty: qty > 0 ? qty : null,
-        batchNumber,
-        locationId,
-      };
-    } catch {}
-  }
-
-  return {
-    qrCode: rawScan.trim(),
-    boxId: rawScan.trim() || null,
-    itemId: null,
-    itemUnitOptionId: null,
-    qty: null,
-    batchNumber: null,
-    locationId: null,
-  };
-};
-
 type ReceivingLine = {
   id: string;
   itemId: string;
@@ -181,6 +77,8 @@ type ReceivingLine = {
   itemName: string;
   barcode: string;
   uomLabel: string;
+  requestCode: string | null;
+  warehouseCode: string | null;
   dispatchedQty: number;
   receivedQty: number;
   varianceQty: number;
@@ -191,6 +89,7 @@ type ReceivingLine = {
 export default function TabletDeliveryNoteReceivingPage() {
   const t = useTranslations("deliveryNotesPage");
   const tReceive = useTranslations("deliveryNoteDetailPage");
+  const tScan = useTranslations("deliveryNoteReceivingScan");
   const tEntryErrors = useTranslations("transactionEntryErrors");
   const params = useParams();
   const router = useRouter();
@@ -207,6 +106,9 @@ export default function TabletDeliveryNoteReceivingPage() {
   const [scanCode, setScanCode] = useState("");
   const [receivingWarehouseId, setReceivingWarehouseId] = useState("");
   const [showCamera, setShowCamera] = useState(false);
+  const [lineChoice, setLineChoice] = useState<RecordDeliveryNoteReceivingScanPayload | null>(null);
+  const [lineChoiceError, setLineChoiceError] = useState("");
+  const scanInProgress = useRef(false);
   const [discrepancyNotes, setDiscrepancyNotes] = useState("");
   const [submitError, setSubmitError] = useState<{
     deliveryNoteId: string;
@@ -220,37 +122,41 @@ export default function TabletDeliveryNoteReceivingPage() {
   const discrepancyNotesRef = useRef<HTMLTextAreaElement | null>(null);
 
   const lines = useMemo<ReceivingLine[]>(() => {
-    return (deliveryNote?.delivery_note_items || []).map((item: DeliveryNoteItem) => {
-      const itemRef = one(item.items);
-      const uomRef = one(item.units_of_measure);
-      const unitOption =
-        one(item.item_unit_options as ItemUnitOption | ItemUnitOption[] | null | undefined) ||
-        one(item.stock_request_items)?.item_unit_options;
-      const option = one(unitOption as ItemUnitOption | ItemUnitOption[] | null | undefined);
-      const activeScans = (item.delivery_note_item_receiving_scans || []).filter(
-        (scan) => !scan.voided_at
-      );
+    return (deliveryNote?.delivery_note_items || [])
+      .filter((item) => !item.is_voided)
+      .map((item: DeliveryNoteItem) => {
+        const itemRef = one(item.items);
+        const uomRef = one(item.units_of_measure);
+        const unitOption =
+          one(item.item_unit_options as ItemUnitOption | ItemUnitOption[] | null | undefined) ||
+          one(item.stock_request_items)?.item_unit_options;
+        const option = one(unitOption as ItemUnitOption | ItemUnitOption[] | null | undefined);
+        const activeScans = (item.delivery_note_item_receiving_scans || []).filter(
+          (scan) => !scan.voided_at
+        );
 
-      const receivedQty = activeScans.length;
-      const dispatchedQty = toNumber(item.dispatched_qty);
-      const varianceQty = receivedQty - dispatchedQty;
-      const reviewStatus = varianceQty === 0 ? "exact" : varianceQty < 0 ? "short" : "over";
+        const receivedQty = activeScans.length;
+        const dispatchedQty = toNumber(item.dispatched_qty);
+        const varianceQty = receivedQty - dispatchedQty;
+        const reviewStatus = varianceQty === 0 ? "exact" : varianceQty < 0 ? "short" : "over";
 
-      return {
-        id: item.id,
-        itemId: item.item_id,
-        itemUnitOptionId: item.item_unit_option_id || option?.id || null,
-        itemCode: itemRef?.item_code || item.item_id,
-        itemName: itemRef?.item_name || itemRef?.item_code || item.item_id,
-        barcode: option?.barcode || "",
-        uomLabel: option?.optionLabel || uomRef?.symbol || uomRef?.code || uomRef?.name || "Unit",
-        dispatchedQty,
-        receivedQty,
-        varianceQty,
-        reviewStatus,
-        activeScans,
-      };
-    });
+        return {
+          id: item.id,
+          itemId: item.item_id,
+          itemUnitOptionId: item.item_unit_option_id || option?.id || null,
+          itemCode: itemRef?.item_code || item.item_id,
+          itemName: itemRef?.item_name || itemRef?.item_code || item.item_id,
+          barcode: option?.barcode || "",
+          uomLabel: option?.optionLabel || uomRef?.symbol || uomRef?.code || uomRef?.name || "Unit",
+          requestCode: one(item.stock_requests)?.request_code ?? null,
+          warehouseCode: item.fulfilling_warehouse?.warehouse_code ?? null,
+          dispatchedQty,
+          receivedQty,
+          varianceQty,
+          reviewStatus,
+          activeScans,
+        };
+      });
   }, [deliveryNote?.delivery_note_items]);
 
   const totals = useMemo(() => {
@@ -275,16 +181,16 @@ export default function TabletDeliveryNoteReceivingPage() {
     }
   };
 
-  const resolveLineFromScan = (rawScan: string, parsed: ParsedReceivingScan) => {
+  const findLinesFromScan = (rawScan: string, parsed: ParsedReceivingScan) => {
     if (parsed.itemId) {
-      return lines.find((line) => {
+      return lines.filter((line) => {
         if (line.itemId !== parsed.itemId) return false;
         return !parsed.itemUnitOptionId || line.itemUnitOptionId === parsed.itemUnitOptionId;
       });
     }
 
-    const candidates = Array.from(extractScanCandidates(rawScan)).map(normalizeScanValue);
-    return lines.find((line) => {
+    const candidates = Array.from(extractReceivingScanCandidates(rawScan)).map(normalizeScanValue);
+    return lines.filter((line) => {
       const values = [line.itemId, line.itemCode, line.barcode, line.itemUnitOptionId]
         .filter(Boolean)
         .map((value) => normalizeScanValue(String(value)));
@@ -292,10 +198,49 @@ export default function TabletDeliveryNoteReceivingPage() {
     });
   };
 
+  const commitScan = async (data: RecordDeliveryNoteReceivingScanPayload) => {
+    if (scanInProgress.current) return;
+    scanInProgress.current = true;
+    setLineChoiceError("");
+    try {
+      const response = await recordScanMutation.mutateAsync({ id: deliveryNoteId, data });
+
+      setLineChoice(null);
+      setScanCode("");
+      setSubmitError(null);
+      if (response.result.isUnexpected) {
+        toast.warning(tScan("receivingScanUnexpected"));
+      } else if (response.result.isOverReceived) {
+        toast.warning(tScan("receivingScanOverage"));
+      } else {
+        toast.success(tScan("receivingScanRecorded"));
+      }
+    } catch (err) {
+      const identity = readReceivingLineChoice(err instanceof Error ? err.cause : null);
+      if (identity) {
+        setLineChoice({ ...data, ...identity, deliveryNoteItemId: undefined });
+        return;
+      }
+      if (getApiErrorCode(err, ["DELIVERY_NOTE_RECEIVING_LINE_INVALID"])) {
+        const message = tScan("selectedDeliveryNoteLineInvalid");
+        if (lineChoice) setLineChoiceError(message);
+        else toast.error(message);
+        return;
+      }
+      toast.error(
+        getTransactionEntryErrorMessage(err, tEntryErrors) ??
+          (err instanceof Error ? err.message : tReceive("recordScanFailed"))
+      );
+    } finally {
+      scanInProgress.current = false;
+    }
+  };
+
   const processScan = async (rawScan: string) => {
+    if (lineChoice) return;
     const cleaned = rawScan.trim();
     if (!cleaned) {
-      toast.error("Please enter or scan a QR code");
+      toast.error(tScan("invalidScan"));
       return;
     }
     if (!deliveryNote) return;
@@ -305,49 +250,32 @@ export default function TabletDeliveryNoteReceivingPage() {
     }
 
     const parsed = parseReceivingScan(cleaned);
-    const matchedLine = resolveLineFromScan(cleaned, parsed);
-    const itemId = parsed.itemId || matchedLine?.itemId;
-    const itemUnitOptionId = parsed.itemUnitOptionId || matchedLine?.itemUnitOptionId || null;
-    const quantity = parsed.qty || 1;
+    const matches = findLinesFromScan(cleaned, parsed);
+    const matchedItemIds = new Set(matches.map((line) => line.itemId));
+    const matchedUnitIds = new Set(matches.map((line) => line.itemUnitOptionId));
+    const itemId = parsed.itemId || (matchedItemIds.size === 1 ? matches[0].itemId : undefined);
+    const itemUnitOptionId =
+      parsed.itemUnitOptionId || (matchedUnitIds.size === 1 ? matches[0].itemUnitOptionId : null);
+    const quantity = parsed.qty ?? 1;
 
     if (!parsed.boxId) {
-      toast.error("Scanned code did not include a box ID");
+      toast.error(tScan("invalidScan"));
       return;
     }
     if (!quantity || quantity <= 0) {
-      toast.error("Scanned code did not include a quantity");
+      toast.error(tScan("scanQuantityRequired"));
       return;
     }
 
-    try {
-      const response = await recordScanMutation.mutateAsync({
-        id: deliveryNoteId,
-        data: {
-          qrCode: parsed.qrCode,
-          boxId: parsed.boxId,
-          itemId,
-          itemUnitOptionId,
-          qty: quantity,
-          batchNumber: parsed.batchNumber,
-          locationId: parsed.locationId,
-        },
-      });
-
-      setScanCode("");
-      setSubmitError(null);
-      if (response.result.isUnexpected) {
-        toast.warning("Unexpected item recorded for review");
-      } else if (response.result.isOverReceived) {
-        toast.warning("Item received with over-receipt noted");
-      } else {
-        toast.success("Item received");
-      }
-    } catch (err) {
-      toast.error(
-        getTransactionEntryErrorMessage(err, tEntryErrors) ??
-          (err instanceof Error ? err.message : tReceive("recordScanFailed"))
-      );
-    }
+    await commitScan({
+      qrCode: parsed.qrCode,
+      boxId: parsed.boxId,
+      itemId,
+      itemUnitOptionId,
+      qty: quantity,
+      batchNumber: parsed.batchNumber,
+      locationId: parsed.locationId,
+    });
   };
 
   const handleVoidScan = async (scan: DeliveryNoteReceivingScan) => {
@@ -423,7 +351,11 @@ export default function TabletDeliveryNoteReceivingPage() {
         exceptionId,
         message:
           getTransactionEntryErrorMessage(error, tEntryErrors) ??
-          getDeliveryNoteReceiveErrorMessage(error, tReceive, "acceptUnexpectedItemFailed"),
+          (getApiErrorCode(error, ["DELIVERY_NOTE_RECEIVING_INVALID_REVIEW"])
+            ? tScan("invalidReceivingReview")
+            : getApiErrorCode(error, ["DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS"])
+              ? tScan("sourceBatchAmbiguous")
+              : getDeliveryNoteReceiveErrorMessage(error, tReceive, "acceptUnexpectedItemFailed")),
       });
     }
   };
@@ -490,6 +422,16 @@ export default function TabletDeliveryNoteReceivingPage() {
     isReceiving &&
     totals.received > 0 &&
     !submitReceivingMutation.isPending;
+  const lineChoices = lineChoice
+    ? lines.filter(
+        (line) =>
+          line.itemId === lineChoice.itemId &&
+          (!lineChoice.itemUnitOptionId ||
+            !line.itemUnitOptionId ||
+            line.itemUnitOptionId === lineChoice.itemUnitOptionId) &&
+          line.dispatchedQty > 0
+      )
+    : [];
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -511,6 +453,60 @@ export default function TabletDeliveryNoteReceivingPage() {
         }}
         title="Scan Receiving QR"
       />
+
+      <Dialog
+        open={!!lineChoice}
+        onOpenChange={(open) => !open && !recordScanMutation.isPending && setLineChoice(null)}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{tScan("chooseDeliveryNoteLine")}</DialogTitle>
+            <DialogDescription>{tScan("chooseDeliveryNoteLineHint")}</DialogDescription>
+            {lineChoice?.batchNumber && (
+              <p className="text-sm text-muted-foreground">
+                {tScan("scannedBatch", { batch: lineChoice.batchNumber })}
+              </p>
+            )}
+          </DialogHeader>
+          {lineChoiceError && (
+            <Alert variant="destructive">
+              <AlertDescription>{lineChoiceError}</AlertDescription>
+            </Alert>
+          )}
+          <div className="max-h-80 space-y-2 overflow-auto">
+            {lineChoices.length === 0 && <p className="text-sm">{tReceive("recordScanFailed")}</p>}
+            {lineChoices.map((line) => (
+              <Button
+                key={line.id}
+                variant="outline"
+                className="h-auto w-full flex-col items-start gap-1 whitespace-normal text-left"
+                disabled={recordScanMutation.isPending}
+                onClick={() => {
+                  if (lineChoice)
+                    void commitScan({
+                      ...lineChoice,
+                      itemUnitOptionId: lineChoice.itemUnitOptionId ?? line.itemUnitOptionId,
+                      deliveryNoteItemId: line.id,
+                    });
+                }}
+              >
+                <span>{line.itemName}</span>
+                <span className="text-xs text-muted-foreground">
+                  {[line.requestCode, line.warehouseCode, line.uomLabel]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {tScan("deliveryNoteLineQuantity", {
+                    received: line.receivedQty,
+                    dispatched: line.dispatchedQty,
+                  })}
+                </span>
+              </Button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <div className="space-y-4 p-6">
         <Card>
@@ -745,7 +741,9 @@ export default function TabletDeliveryNoteReceivingPage() {
                         <h3 className="truncate font-semibold text-gray-900">{line.itemName}</h3>
                       </div>
                       <p className="mt-1 text-sm text-gray-600">
-                        {line.itemCode} • {line.uomLabel}
+                        {[line.itemCode, line.uomLabel, line.requestCode, line.warehouseCode]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </p>
                       {canViewReceivingDetails && (
                         <div className="mt-2 flex flex-wrap gap-2">

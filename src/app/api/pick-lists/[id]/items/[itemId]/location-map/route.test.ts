@@ -45,6 +45,7 @@ const query = (data: unknown) => ({
 });
 const pickQuery = query({
   suggested_pick_location_id: "second-floor-rack",
+  delivery_note_item: { fulfilling_warehouse_id: "warehouse" },
   pick_list: { business_unit_id: "bu", dn_id: "dn" },
 });
 const dnQuery = query({ fulfilling_warehouse_id: "warehouse" });
@@ -131,6 +132,7 @@ describe("mobile picking across warehouse floors", () => {
     });
     expect(mapQuery.eq).toHaveBeenCalledWith("id", "second-floor-map");
     expect(mapQuery.eq).toHaveBeenCalledWith("warehouse_id", "warehouse");
+    expect(mocks.from).not.toHaveBeenCalledWith("delivery_notes");
     expect(rackQuery.eq).toHaveBeenCalledWith("floor_map_id", "second-floor-map");
     expect(rackQuery.limit).toHaveBeenCalledWith(500);
     expect(mocks.signedUrl).toHaveBeenCalledWith(
@@ -138,6 +140,21 @@ describe("mobile picking across warehouse floors", () => {
       3600,
       expect.objectContaining({ transform: expect.objectContaining({ width: 2048 }) })
     );
+  });
+  it("uses the item's source warehouse when its combined DN has no header warehouse", async () => {
+    pickQuery.maybeSingle.mockResolvedValueOnce({
+      data: {
+        suggested_pick_location_id: "second-floor-rack",
+        delivery_note_item: { fulfilling_warehouse_id: "warehouse-two" },
+        pick_list: { business_unit_id: "bu", dn_id: "combined-dn" },
+      },
+      error: null,
+    });
+    const response = await GET(request(), context);
+    expect(response.status).toBe(200);
+    expect(locationQuery.eq).toHaveBeenCalledWith("warehouse_id", "warehouse-two");
+    expect(mapQuery.eq).toHaveBeenCalledWith("warehouse_id", "warehouse-two");
+    expect(mocks.from).not.toHaveBeenCalledWith("delivery_notes");
   });
   it.each([true, false])(
     "preserves missing-map versus unmapped-rack states (configured=%s)",

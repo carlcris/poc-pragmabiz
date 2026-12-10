@@ -6,6 +6,8 @@ import { RESOURCES } from "@/constants/resources";
 import { requireDeliveryNoteReceivingAccess } from "@/lib/delivery-notes/permissions";
 import {
   DELIVERY_NOTE_BUSINESS_UNIT_SELECT,
+  DELIVERY_NOTE_SOURCE_WAREHOUSE_SELECT,
+  DELIVERY_NOTE_PICK_SOURCE_SELECT,
   fetchDeliveryNote,
   getAuthContext,
   mapDeliveryNoteRecord,
@@ -24,7 +26,7 @@ type DeliveryNoteApiRecord = {
   requesting_business_unit_id: string;
   fulfilling_business_unit_id: string;
   requesting_warehouse_id: string | null;
-  fulfilling_warehouse_id: string;
+  fulfilling_warehouse_id: string | null;
   [key: string]: unknown;
 };
 
@@ -69,6 +71,10 @@ const DELIVERY_NOTE_LIST_SELECT = `
   ${DELIVERY_NOTE_BUSINESS_UNIT_SELECT},
   delivery_note_items(
     sr_item_id,
+    is_voided,
+    fulfilling_warehouse_id,
+    ${DELIVERY_NOTE_SOURCE_WAREHOUSE_SELECT},
+    ${DELIVERY_NOTE_PICK_SOURCE_SELECT},
     allocated_qty,
     received_qty,
     receiving_variance_qty,
@@ -102,6 +108,10 @@ const CREATE_DELIVERY_NOTE_ERROR: Record<string, { message: string; status: numb
     message: "Allocated quantity must be greater than zero",
     status: 400,
   },
+  DELIVERY_NOTE_WHOLE_UNIT_REQUIRED: {
+    message: "Allocate whole boxes or packages.",
+    status: 400,
+  },
   DELIVERY_NOTE_INVALID_STOCK_REQUEST_ITEM: {
     message: "One or more stock request items are invalid",
     status: 400,
@@ -122,6 +132,10 @@ const CREATE_DELIVERY_NOTE_ERROR: Record<string, { message: string; status: numb
     message: "The selected batch no longer has enough available inventory",
     status: 409,
   },
+  DELIVERY_NOTE_ALLOCATION_CHANGED: {
+    message: "Requests were allocated while this form was open. Refresh and try again.",
+    status: 409,
+  },
 };
 
 const mapCreateDeliveryNoteError = (message: string) =>
@@ -129,7 +143,7 @@ const mapCreateDeliveryNoteError = (message: string) =>
     Object.keys(CREATE_DELIVERY_NOTE_ERROR).find((code) => message.includes(code)) || ""
   ] || {
     message: "Failed to create delivery note",
-    status: 400,
+    status: 500,
   };
 
 const parsePositiveInt = (value: string | null, fallback: number) => {

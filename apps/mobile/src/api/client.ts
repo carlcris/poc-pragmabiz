@@ -12,12 +12,14 @@ type ApiOptions = {
 export class ApiError extends Error {
   status: number;
   code?: string;
+  details?: unknown;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, details?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -40,6 +42,7 @@ const readErrorPayload = async (response: Response) => {
     return {
       message: typeof message === "string" && message ? message : "Request failed",
       code: typeof payload.code === "string" && payload.code ? payload.code : undefined,
+      details: payload.details,
     };
   } catch {
     return { message: text.length > 160 ? "Request failed" : text };
@@ -69,10 +72,10 @@ export const apiRequest = async <T>(path: string, options: ApiOptions = {}): Pro
         Accept: "application/json",
         "Content-Type": "application/json",
         ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
-        ...(session?.cookieHeader ? { Cookie: session.cookieHeader } : {})
+        ...(session?.cookieHeader ? { Cookie: session.cookieHeader } : {}),
       },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      signal: controller.signal
+      signal: controller.signal,
     });
 
     if (response.status === 401) {
@@ -82,7 +85,7 @@ export const apiRequest = async <T>(path: string, options: ApiOptions = {}): Pro
 
     if (!response.ok) {
       const error = await readErrorPayload(response);
-      throw new ApiError(error.message, response.status, error.code);
+      throw new ApiError(error.message, response.status, error.code, error.details);
     }
 
     if (response.status === 204) return undefined as T;

@@ -527,10 +527,17 @@ exports at most 500 filtered rows per request. The database scopes delivery note
 business unit, direction, date, and search before aggregating linked requests and line quantities,
 so narrow report requests do not aggregate unrelated delivery history.
 
+A delivery note can contain allocation lines from multiple source warehouses. It remains one
+document in delivery-performance counts; its source label and source search include the warehouses
+referenced by its lines rather than selecting one header warehouse.
+
 #### Picking Efficiency
 **Endpoint**: `GET /api/reports/picking-efficiency`
 
 Warehouse picking performance.
+
+Warehouse filters use the pick-list lines' source warehouses. A combined pick list can appear for
+either supplying warehouse without attributing every line to a single header warehouse.
 
 **Parameters**:
 - `start_date`, `end_date`

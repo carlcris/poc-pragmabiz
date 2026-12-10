@@ -100,7 +100,10 @@ async function GETHandler() {
               assignee:pick_list_assignees!inner(user_id),
               delivery_notes(
                 dn_no,
-                fulfilling_warehouse:warehouses!delivery_notes_fulfilling_warehouse_id_fkey(warehouse_name)
+                delivery_note_items(
+                  is_voided,
+                  fulfilling_warehouse:warehouses!delivery_note_items_fulfilling_warehouse_id_fkey(id, warehouse_name)
+                )
               ),
               pick_list_items(picked_qty)`
             )
@@ -136,9 +139,14 @@ async function GETHandler() {
     const assignedDeliveryNote = Array.isArray(assignedPickListRow?.delivery_notes)
       ? assignedPickListRow.delivery_notes[0]
       : assignedPickListRow?.delivery_notes;
-    const assignedWarehouse = Array.isArray(assignedDeliveryNote?.fulfilling_warehouse)
-      ? assignedDeliveryNote.fulfilling_warehouse[0]
-      : assignedDeliveryNote?.fulfilling_warehouse;
+    const assignedWarehouses = new Map<string, string>();
+    for (const line of assignedDeliveryNote?.delivery_note_items ?? []) {
+      if (line.is_voided) continue;
+      const warehouse = Array.isArray(line.fulfilling_warehouse)
+        ? line.fulfilling_warehouse[0]
+        : line.fulfilling_warehouse;
+      if (warehouse) assignedWarehouses.set(warehouse.id, warehouse.warehouse_name);
+    }
     const assignedItems = assignedPickListRow?.pick_list_items ?? [];
 
     const dashboardData: MobileWarehouseDashboardData = {
@@ -156,7 +164,7 @@ async function GETHandler() {
               code: assignedPickListRow.pick_list_no,
               status: assignedPickListRow.status as MobileWarehouseDashboardPickList["status"],
               deliveryNoteCode: assignedDeliveryNote?.dn_no ?? null,
-              warehouseName: assignedWarehouse?.warehouse_name ?? null,
+              warehouseName: [...assignedWarehouses.values()].sort().join(" / ") || null,
               lineCount: assignedItems.length,
               pickedLineCount: assignedItems.filter((item) => Number(item.picked_qty) > 0).length,
             }

@@ -1,4 +1,5 @@
 import type { ItemUnitOption } from "@/types/item";
+import type { DeliveryNoteWarehouse } from "@/types/delivery-note";
 
 export type PickListStatus = "pending" | "in_progress" | "paused" | "cancelled" | "done";
 
@@ -71,9 +72,13 @@ export type PickListItem = {
   delivery_note_items?:
     | {
         id: string;
+        fulfilling_warehouse_id: string;
+        fulfilling_warehouse?: DeliveryNoteWarehouse | null;
       }
     | {
         id: string;
+        fulfilling_warehouse_id: string;
+        fulfilling_warehouse?: DeliveryNoteWarehouse | null;
       }[]
     | null;
 };
@@ -140,7 +145,8 @@ export type PickList = {
     requesting_business_unit_id: string;
     fulfilling_business_unit_id: string;
     requesting_warehouse_id: string | null;
-    fulfilling_warehouse_id: string;
+    fulfilling_warehouse_id: string | null;
+    fulfilling_warehouses: DeliveryNoteWarehouse[];
   } | null;
   pick_list_items?: PickListItem[];
   delivery_note_item_picks?: DeliveryNoteItemPick[];
@@ -158,7 +164,7 @@ export type CreatePickListPayload = {
   pickerUserIds: string[];
   notes?: string;
   batchAllocationMode?: PickListBatchAllocationMode;
-  locationScopeId?: string;
+  locationScopes?: Array<{ warehouseId: string; locationId: string }>;
 };
 
 export type UpdatePickListStatusPayload = {

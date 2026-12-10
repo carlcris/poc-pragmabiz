@@ -1,4 +1,9 @@
-import { parseItemBatchQr, serializeItemBatchQr } from "../../../../src/lib/item-batch-qr";
+import {
+  extractReceivingScanCandidates,
+  parseReceivingScan,
+  type ParsedReceivingScan,
+} from "../../../../src/lib/delivery-notes/receiving-scan";
+import { readReceivingLineChoice } from "../../../../src/lib/delivery-notes/receiving-line-choice";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -9,6 +14,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -49,150 +55,43 @@ import {
   canAccessDeliveryNoteReceiving,
   canManageDeliveryNoteReceiving,
 } from "@/utils/permissions";
+import { createTranslator } from "use-intl/core";
+import { translations } from "../../../../src/lib/i18n/translations";
+
+const tScan = createTranslator({
+  locale: "en",
+  messages: translations.en.deliveryNoteReceivingScan,
+});
+const tDeliveryNote = createTranslator({
+  locale: "en",
+  messages: translations.en.deliveryNotesPage,
+});
 
 const normalizeScanValue = (value: string) => value.trim().toLowerCase();
 const keepReceivingDialogOpen = () => undefined;
-
-const extractScanCandidates = (rawScan: string) => {
-  const cleaned = rawScan.trim();
-  const values = new Set<string>();
-  if (!cleaned) return values;
-
-  values.add(cleaned);
-
-  try {
-    values.add(decodeURIComponent(cleaned));
-  } catch {}
-
-  try {
-    const parsed = JSON.parse(cleaned) as Record<string, unknown>;
-    const keys = ["id", "itemId", "item", "itemCode", "code", "barcode", "boxId", "box"];
-    for (const key of keys) {
-      const candidate = parsed[key];
-      if (typeof candidate === "string" && candidate.trim()) {
-        values.add(candidate.trim());
-      }
-    }
-  } catch {}
-
-  for (const token of cleaned.split(/[\s|,;]+/g)) {
-    if (token.trim()) values.add(token.trim());
-  }
-
-  return values;
-};
-
-type ParsedReceivingScan = {
-  qrCode: string;
-  boxId: string | null;
-  itemId: string | null;
-  itemUnitOptionId: string | null;
-  qty: number | null;
-  batchNumber: string | null;
-  locationId: string | null;
-};
 
 type ScanConfirmation = {
   title: string;
   message: string;
   tone: "success" | "warning";
   payload: RecordDeliveryNoteReceivingScanPayload;
+  lineChoices?: ReceivingLine[];
 };
 
-const toNumber = (value: unknown) => {
-  if (value == null) return 0;
-  const parsed = typeof value === "number" ? value : parseFloat(String(value));
-  return Number.isFinite(parsed) ? parsed : 0;
-};
-
-const parseScanUuid = (value: unknown) => {
-  if (typeof value !== "string") return null;
-  const cleaned = value.trim();
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cleaned)
-    ? cleaned
-    : null;
-};
-
-const parseReceivingScan = (rawScan: string): ParsedReceivingScan => {
-  const itemBatch = parseItemBatchQr(rawScan);
-  if (itemBatch) {
-    // Receiving stores the scanned label as its audit reference; repeated labels are allowed.
-    const reference = serializeItemBatchQr(itemBatch);
-    return {
-      qrCode: reference,
-      boxId: reference,
-      itemId: itemBatch.itemId,
-      itemUnitOptionId: null,
-      qty: 1,
-      batchNumber: itemBatch.batchNumber,
-      locationId: null,
-    };
-  }
-
-  const candidates = [rawScan.trim()];
-  try {
-    candidates.push(decodeURIComponent(rawScan.trim()));
-  } catch {}
-
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    try {
-      const parsed = JSON.parse(candidate) as Record<string, unknown>;
-      const boxId =
-        typeof parsed.boxId === "string" && parsed.boxId.trim()
-          ? parsed.boxId.trim()
-          : typeof parsed.box === "string" && parsed.box.trim()
-            ? parsed.box.trim()
-            : typeof parsed.id === "string" && parsed.id.trim()
-              ? parsed.id.trim()
-              : null;
-      const itemId = parseScanUuid(parsed.itemId);
-      const itemUnitOptionId = parseScanUuid(parsed.itemUnitOptionId ?? parsed.unitOptionId);
-      const qtyRaw = parsed.qty ?? parsed.quantity ?? parsed.totalQty ?? parsed.boxQty;
-      const qty = toNumber(qtyRaw);
-      const batchNumber =
-        typeof parsed.batchNumber === "string" && parsed.batchNumber.trim()
-          ? parsed.batchNumber.trim()
-          : null;
-      const locationId = parseScanUuid(parsed.locationId ?? parsed.location);
-
-      return {
-        qrCode: candidate,
-        boxId,
-        itemId,
-        itemUnitOptionId,
-        qty: qty > 0 ? qty : null,
-        batchNumber,
-        locationId,
-      };
-    } catch {}
-  }
-
-  return {
-    qrCode: rawScan.trim(),
-    boxId: rawScan.trim() || null,
-    itemId: null,
-    itemUnitOptionId: null,
-    qty: null,
-    batchNumber: null,
-    locationId: null,
-  };
-};
-
-const resolveLineFromScan = (
+const findLinesFromScan = (
   lines: ReceivingLine[],
   rawScan: string,
   parsed: ParsedReceivingScan
 ) => {
   if (parsed.itemId) {
-    return lines.find((line) => {
+    return lines.filter((line) => {
       if (line.itemId !== parsed.itemId) return false;
       return !parsed.itemUnitOptionId || line.itemUnitOptionId === parsed.itemUnitOptionId;
     });
   }
 
-  const candidates = Array.from(extractScanCandidates(rawScan)).map(normalizeScanValue);
-  return lines.find((line) => {
+  const candidates = Array.from(extractReceivingScanCandidates(rawScan)).map(normalizeScanValue);
+  return lines.filter((line) => {
     const values = [
       line.suggestedBatchLocationSku,
       line.itemId,
@@ -276,6 +175,11 @@ const SCAN_FAILURES_BY_CODE: Record<string, Omit<ScanFailure, "retryScan">> = {
   DELIVERY_NOTE_RECEIVING_AMBIGUOUS_ITEM: {
     title: "More than one item matches",
     message: "Scan the full QR code to pick the exact item.",
+    tone: "warning",
+  },
+  DELIVERY_NOTE_RECEIVING_LINE_INVALID: {
+    title: tScan("chooseDeliveryNoteLine"),
+    message: tScan("selectedDeliveryNoteLineInvalid"),
     tone: "warning",
   },
 };
@@ -533,6 +437,32 @@ export default function ReceivingDetailScreen() {
         setScanConfirmation(null);
       }
     } catch (error) {
+      const identity = readReceivingLineChoice(error);
+      if (identity) {
+        const lineChoices = (deliveryNote.data?.items ?? []).filter(
+          (line) =>
+            line.itemId === identity.itemId &&
+            (!identity.itemUnitOptionId ||
+              !line.itemUnitOptionId ||
+              line.itemUnitOptionId === identity.itemUnitOptionId) &&
+            line.allocatedQty > 0
+        );
+        if (lineChoices.length) {
+          openScanConfirmation({
+            title: tScan("chooseDeliveryNoteLine"),
+            message: [
+              tScan("chooseDeliveryNoteLineHint"),
+              identity.batchNumber ? tScan("scannedBatch", { batch: identity.batchNumber }) : null,
+            ]
+              .filter(Boolean)
+              .join("\n"),
+            tone: "warning",
+            payload: { ...payload, ...identity, deliveryNoteItemId: undefined },
+            lineChoices,
+          });
+          return;
+        }
+      }
       setBarcode("");
       setScanFailure(describeScanFailure(error, payload.qrCode));
     } finally {
@@ -616,9 +546,13 @@ export default function ReceivingDetailScreen() {
     }
 
     const parsed = parseReceivingScan(cleaned);
-    let matchedLine = resolveLineFromScan(deliveryNote.data.items, cleaned, parsed);
-    const itemId = parsed.itemId || matchedLine?.itemId;
-    const itemUnitOptionId = parsed.itemUnitOptionId || matchedLine?.itemUnitOptionId || null;
+    let matchingLines = findLinesFromScan(deliveryNote.data.items, cleaned, parsed);
+    const matchedItems = new Set(matchingLines.map((line) => line.itemId));
+    const matchedUnits = new Set(matchingLines.map((line) => line.itemUnitOptionId));
+    const itemId = parsed.itemId || (matchedItems.size === 1 ? matchingLines[0].itemId : undefined);
+    const itemUnitOptionId =
+      parsed.itemUnitOptionId ||
+      (matchedUnits.size === 1 ? matchingLines[0].itemUnitOptionId : null);
     const quantity = parsed.qty || 1;
 
     if (!parsed.boxId) {
@@ -640,12 +574,12 @@ export default function ReceivingDetailScreen() {
       locationId: parsed.locationId,
     };
 
-    if (!matchedLine) {
+    if (!itemId || matchingLines.length === 0) {
       scanMutationInFlightRef.current = true;
       try {
         const identity = await resolveItem.mutateAsync(payload);
         payload = { ...payload, ...identity };
-        matchedLine = resolveLineFromScan(deliveryNote.data.items, cleaned, {
+        matchingLines = findLinesFromScan(deliveryNote.data.items, cleaned, {
           ...parsed,
           ...identity,
         });
@@ -657,10 +591,10 @@ export default function ReceivingDetailScreen() {
         scanMutationInFlightRef.current = false;
       }
     }
-    const isUnexpected = !matchedLine;
-    const isOverage = matchedLine
-      ? matchedLine.receivedQty + 1 > matchedLine.allocatedQty && matchedLine.allocatedQty > 0
-      : false;
+    const isUnexpected = matchingLines.length === 0;
+    const isOverage =
+      !isUnexpected &&
+      matchingLines.every((line) => line.allocatedQty > 0 && line.receivedQty >= line.allocatedQty);
 
     if (isUnexpected) {
       openScanConfirmation({
@@ -675,9 +609,8 @@ export default function ReceivingDetailScreen() {
 
     if (isOverage) {
       openScanConfirmation({
-        title: "Confirm overage",
-        message:
-          "This scan will put the item over the dispatched quantity. Confirm only if you want to record the overage.",
+        title: tScan("confirmReceivingOverage"),
+        message: tScan("confirmReceivingOverageHint"),
         tone: "warning",
         payload,
       });
@@ -1019,7 +952,9 @@ export default function ReceivingDetailScreen() {
                           {line.name}
                         </Text>
                         <Text style={styles.lineMeta}>
-                          {line.code} · {line.uom}
+                          {[line.code, line.uom, line.requestCode, line.sourceWarehouseCode]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </Text>
                       </View>
                       <View style={styles.lineValueBlock}>
@@ -1219,6 +1154,48 @@ export default function ReceivingDetailScreen() {
                   {scanFailure.title}. {scanFailure.message}
                 </Text>
               ) : null}
+              {scanConfirmation?.lineChoices && (
+                <ScrollView style={styles.lineChoices}>
+                  {scanConfirmation.lineChoices.map((line) => (
+                    <Pressable
+                      key={line.id}
+                      disabled={recordScan.isPending}
+                      style={styles.lineChoice}
+                      onPress={() => {
+                        const payload = {
+                          ...scanConfirmation.payload,
+                          itemUnitOptionId:
+                            scanConfirmation.payload.itemUnitOptionId ?? line.itemUnitOptionId,
+                          deliveryNoteItemId: line.id,
+                        };
+                        if (line.receivedQty >= line.allocatedQty) {
+                          openScanConfirmation({
+                            title: tScan("confirmReceivingOverage"),
+                            message: tScan("confirmReceivingOverageHint"),
+                            tone: "warning",
+                            payload,
+                          });
+                        } else {
+                          void commitReceivingScan(payload, true);
+                        }
+                      }}
+                    >
+                      <Text style={styles.lineChoiceName}>{line.name}</Text>
+                      <Text style={styles.lineChoiceMeta}>
+                        {[line.requestCode, line.sourceWarehouseCode, line.uom]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </Text>
+                      <Text style={styles.lineChoiceMeta}>
+                        {tScan("deliveryNoteLineQuantity", {
+                          received: line.receivedQty,
+                          dispatched: line.allocatedQty,
+                        })}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              )}
               <View style={styles.confirmationActions}>
                 <Pressable
                   onPress={dismissScanConfirmation}
@@ -1230,27 +1207,31 @@ export default function ReceivingDetailScreen() {
                     pressed && !recordScan.isPending && styles.confirmationButtonSecondaryPressed,
                   ]}
                 >
-                  <Text style={styles.confirmationButtonSecondaryText}>Cancel</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    if (scanConfirmation) {
-                      void commitReceivingScan(scanConfirmation.payload, true);
-                    }
-                  }}
-                  disabled={recordScan.isPending}
-                  style={({ pressed }) => [
-                    styles.confirmationButton,
-                    styles.confirmationButtonPrimary,
-                    scanConfirmation?.tone === "warning" && styles.confirmationButtonWarning,
-                    recordScan.isPending && styles.confirmationButtonDisabled,
-                    pressed && !recordScan.isPending && styles.confirmationButtonPressed,
-                  ]}
-                >
-                  <Text style={styles.confirmationButtonText}>
-                    {recordScan.isPending ? "Recording..." : "Confirm"}
+                  <Text style={styles.confirmationButtonSecondaryText}>
+                    {tDeliveryNote("cancel")}
                   </Text>
                 </Pressable>
+                {!scanConfirmation?.lineChoices && (
+                  <Pressable
+                    onPress={() => {
+                      if (scanConfirmation) {
+                        void commitReceivingScan(scanConfirmation.payload, true);
+                      }
+                    }}
+                    disabled={recordScan.isPending}
+                    style={({ pressed }) => [
+                      styles.confirmationButton,
+                      styles.confirmationButtonPrimary,
+                      scanConfirmation?.tone === "warning" && styles.confirmationButtonWarning,
+                      recordScan.isPending && styles.confirmationButtonDisabled,
+                      pressed && !recordScan.isPending && styles.confirmationButtonPressed,
+                    ]}
+                  >
+                    <Text style={styles.confirmationButtonText}>
+                      {recordScan.isPending ? "Recording..." : "Confirm"}
+                    </Text>
+                  </Pressable>
+                )}
               </View>
             </View>
           </SafeAreaView>
@@ -1729,6 +1710,25 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginBottom: spacing.lg,
     paddingHorizontal: spacing.sm,
+  },
+  lineChoices: {
+    alignSelf: "stretch",
+    maxHeight: 260,
+  },
+  lineChoice: {
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: borderRadius.md,
+  },
+  lineChoiceName: {
+    color: colors.text,
+    fontWeight: typography.fontWeights.semibold,
+  },
+  lineChoiceMeta: {
+    color: colors.textSecondary,
+    marginTop: spacing.xs,
   },
   confirmationActions: {
     flexDirection: "row",

@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { expect, it, vi } from "vitest";
-import { fetchPickList } from "./_lib";
+import { fetchPickList, mapPickListRecord } from "./_lib";
 
 it("loads planned and actual location names in the same ancestor lookup", async () => {
   const plannedBin = { id: "bin-1", code: "B1", name: "Bin 1", path_ids: ["rack", "bin-1"] };
@@ -138,3 +138,39 @@ it.each([
     expect(requests[1].searchParams.get("id")).toBe("in.(zone,rack)");
   }
 );
+
+it("preserves a combined pick list's distinct active source warehouses", () => {
+  const warehouse = (id: string, code: string) => ({
+    id,
+    warehouse_code: code,
+    warehouse_name: code,
+    address_line1: null,
+    address_line2: null,
+    city: null,
+    state: null,
+    postal_code: null,
+    country: null,
+  });
+  const first = warehouse("one", "WH-01");
+  const second = warehouse("two", "WH-02");
+  const ignored = warehouse("voided", "WH-03");
+  const result = mapPickListRecord({
+    delivery_notes: {
+      id: "dn",
+      dn_no: "DN-COMBINED",
+      status: "queued_for_picking",
+      requesting_business_unit_id: "requesting",
+      fulfilling_business_unit_id: "fulfilling",
+      requesting_warehouse_id: null,
+      fulfilling_warehouse_id: null,
+      delivery_note_items: [
+        { fulfilling_warehouse: second },
+        { fulfilling_warehouse: first },
+        { fulfilling_warehouse: first },
+        { fulfilling_warehouse: ignored, is_voided: true },
+      ],
+    },
+  });
+  expect(result.delivery_notes?.fulfilling_warehouse_id).toBeNull();
+  expect(result.delivery_notes?.fulfilling_warehouses).toEqual([first, second]);
+});

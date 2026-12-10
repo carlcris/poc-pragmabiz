@@ -1,12 +1,14 @@
 import React from "react";
-import { Document, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { Document, Font, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { DeliveryNote } from "@/types/delivery-note";
 import { transformItemUnitOptionRow, type DbItemUnitOptionRow } from "@/lib/items/itemUnitOptions";
 
+Font.register({ family: "ArialUnicode", src: "/fonts/ArialUnicode.ttf" });
+
 type DeliveryNotePDFProps = {
   deliveryNote: DeliveryNote;
-  sourceLabel: string;
-  sourceAddress?: string;
+  sourceWarehouses: { id: string; label: string; address: string }[];
+  sourceWarehouseLabel: string;
   destinationLabel: string;
   destinationAddress?: string;
   logoUrl?: string;
@@ -102,6 +104,9 @@ const styles = StyleSheet.create({
     fontFamily: "Helvetica-Bold",
     color: "#1a1a1a",
     marginBottom: 2,
+  },
+  unicodeWarehouseText: {
+    fontFamily: "ArialUnicode",
   },
   // Document Details
   detailsRow: {
@@ -348,11 +353,12 @@ const toNumber = (value: unknown) => {
 
 const toText = (value?: string | null) => value || "--";
 const formatDeliveryTime = (value?: string | null) => (value ? value.slice(0, 5) : "--");
+const requiresUnicodeFont = (text?: string | null) => /[^\u0000-\u00ff]/u.test(text ?? "");
 
 export const DeliveryNotePDF: React.FC<DeliveryNotePDFProps> = ({
   deliveryNote,
-  sourceLabel,
-  sourceAddress,
+  sourceWarehouses,
+  sourceWarehouseLabel,
   destinationLabel,
   destinationAddress,
   logoUrl,
@@ -379,6 +385,7 @@ export const DeliveryNotePDF: React.FC<DeliveryNotePDFProps> = ({
       no: index + 1,
       code: toText(itemRef?.item_code || item.item_id),
       description: toText(itemRef?.item_name || itemRef?.item_code),
+      warehouse: item.fulfilling_warehouse?.warehouse_code,
       unit: directUnitOptionRef
         ? transformItemUnitOptionRow(
             directUnitOptionRef as unknown as DbItemUnitOptionRow,
@@ -396,6 +403,15 @@ export const DeliveryNotePDF: React.FC<DeliveryNotePDFProps> = ({
 
   const totalItems = rows.length;
   const totalQuantity = rows.reduce((sum, row) => sum + row.qty, 0);
+  // Keep the warehouse font local and load it only when the standard PDF font lacks the glyphs.
+  const unicodeWarehouseStyle =
+    requiresUnicodeFont(sourceWarehouseLabel) ||
+    sourceWarehouses.some(
+      ({ label, address }) => requiresUnicodeFont(label) || requiresUnicodeFont(address)
+    ) ||
+    rows.some(({ warehouse }) => requiresUnicodeFont(warehouse))
+      ? [styles.unicodeWarehouseText]
+      : [];
 
   return (
     <Document>
@@ -424,8 +440,18 @@ export const DeliveryNotePDF: React.FC<DeliveryNotePDFProps> = ({
         <View style={styles.infoSection}>
           <View style={styles.infoBox}>
             <Text style={styles.infoBoxHeader}>Ship From</Text>
-            <Text style={styles.infoBoxTextBold}>{toText(sourceLabel)}</Text>
-            {sourceAddress && <Text style={styles.infoBoxText}>{sourceAddress}</Text>}
+            {sourceWarehouses.map((warehouse) => (
+              <View key={warehouse.id} wrap={false}>
+                <Text style={[styles.infoBoxTextBold, ...unicodeWarehouseStyle]}>
+                  {warehouse.label}
+                </Text>
+                {warehouse.address && (
+                  <Text style={[styles.infoBoxText, ...unicodeWarehouseStyle]}>
+                    {warehouse.address}
+                  </Text>
+                )}
+              </View>
+            ))}
           </View>
           <View style={styles.infoBox}>
             <Text style={styles.infoBoxHeader}>Ship To</Text>
@@ -507,6 +533,11 @@ export const DeliveryNotePDF: React.FC<DeliveryNotePDFProps> = ({
                 </View>
                 <View style={styles.colDescription}>
                   <Text style={styles.cellText}>{row.description}</Text>
+                  {row.warehouse && (
+                    <Text style={[styles.cellText, ...unicodeWarehouseStyle]}>
+                      {sourceWarehouseLabel} · {row.warehouse}
+                    </Text>
+                  )}
                 </View>
                 <View style={styles.colUnit}>
                   <Text style={[styles.cellText, styles.textCenter]}>{row.unit}</Text>

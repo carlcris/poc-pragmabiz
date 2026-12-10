@@ -108,6 +108,8 @@ const ADD_ITEMS_ERROR_CODES = [
   "DELIVERY_NOTE_BUSINESS_UNIT_MISMATCH",
   "DELIVERY_NOTE_INVALID_LINES",
   "DELIVERY_NOTE_INVALID_LINE_QUANTITY",
+  "DELIVERY_NOTE_WHOLE_UNIT_REQUIRED",
+  "DELIVERY_NOTE_ALLOCATION_CHANGED",
   "DELIVERY_NOTE_INVALID_STOCK_REQUEST_ITEM",
   "DELIVERY_NOTE_DUPLICATE_STOCK_REQUEST_ITEM",
   "DELIVERY_NOTE_INELIGIBLE_STOCK_REQUEST",
@@ -122,6 +124,8 @@ export default function DeliveryNoteDetailPage() {
   const params = useParams();
   const locale = useLocale();
   const t = useTranslations("deliveryNoteDetailPage");
+  const tDn = useTranslations("deliveryNotesPage");
+  const tScan = useTranslations("deliveryNoteReceivingScan");
   const tEntryErrors = useTranslations("transactionEntryErrors");
   const id = params.id as string;
   const currentBusinessUnit = useBusinessUnitStore((state) => state.currentBusinessUnit);
@@ -146,7 +150,9 @@ export default function DeliveryNoteDetailPage() {
   const [queueOpen, setQueueOpen] = useState(false);
   const [queuePickerSearch, setQueuePickerSearch] = useState("");
   const tAllocation = useTranslations("pickAllocationScope");
-  const [queueLocationScopeId, setQueueLocationScopeId] = useState("");
+  const [queueLocationScopes, setQueueLocationScopes] = useState<
+    NonNullable<CreatePickListPayload["locationScopes"]>
+  >([]);
   const [queueNotes, setQueueNotes] = useState("");
   const [selectedQueuePickerIds, setSelectedQueuePickerIds] = useState<Set<string>>(new Set());
 
@@ -615,7 +621,11 @@ export default function DeliveryNoteDetailPage() {
         lineId: exceptionId,
         message:
           getTransactionEntryErrorMessage(error, tEntryErrors) ??
-          getDeliveryNoteReceiveErrorMessage(error, t, "acceptUnexpectedItemFailed"),
+          (getApiErrorCode(error, ["DELIVERY_NOTE_RECEIVING_INVALID_REVIEW"])
+            ? tScan("invalidReceivingReview")
+            : getApiErrorCode(error, ["DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS"])
+              ? tScan("sourceBatchAmbiguous")
+              : getDeliveryNoteReceiveErrorMessage(error, t, "acceptUnexpectedItemFailed")),
       });
     }
   };
@@ -674,7 +684,7 @@ export default function DeliveryNoteDetailPage() {
     setQueueOpen(false);
     setQueuePickerSearch("");
     setQueueNotes("");
-    setQueueLocationScopeId("");
+    setQueueLocationScopes([]);
     setSelectedQueuePickerIds(new Set());
   };
 
@@ -697,7 +707,7 @@ export default function DeliveryNoteDetailPage() {
       dnId: dn.id,
       pickerUserIds,
       notes: queueNotes.trim() || undefined,
-      locationScopeId: queueLocationScopeId || undefined,
+      locationScopes: queueLocationScopes,
     });
   };
 
@@ -766,6 +776,8 @@ export default function DeliveryNoteDetailPage() {
         DELIVERY_NOTE_BUSINESS_UNIT_MISMATCH: t("itemsAddBusinessUnitMismatch"),
         DELIVERY_NOTE_INVALID_LINES: t("itemsAddInvalid"),
         DELIVERY_NOTE_INVALID_LINE_QUANTITY: t("itemsAddInvalid"),
+        DELIVERY_NOTE_WHOLE_UNIT_REQUIRED: tDn("wholePackageAllocation"),
+        DELIVERY_NOTE_ALLOCATION_CHANGED: tDn("allocationChanged"),
         DELIVERY_NOTE_INVALID_STOCK_REQUEST_ITEM: t("itemsAddInvalid"),
         DELIVERY_NOTE_DUPLICATE_STOCK_REQUEST_ITEM: t("itemsAddDuplicate"),
         DELIVERY_NOTE_INELIGIBLE_STOCK_REQUEST: t("itemsAddIneligible"),
@@ -960,6 +972,7 @@ export default function DeliveryNoteDetailPage() {
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="font-semibold">{t("stockRequest")}</TableHead>
                   <TableHead className="font-semibold">{t("item")}</TableHead>
+                  <TableHead className="font-semibold">{t("sourceWarehouse")}</TableHead>
                   <TableHead className="font-semibold">{t("uom")}</TableHead>
                   {showFulfillmentColumns && (
                     <>
@@ -995,6 +1008,9 @@ export default function DeliveryNoteDetailPage() {
                             <Skeleton className="h-4 w-44" />
                             <Skeleton className="h-3 w-32" />
                           </div>
+                        </TableCell>
+                        <TableCell>
+                          <Skeleton className="h-4 w-24" />
                         </TableCell>
                         <TableCell>
                           <Skeleton className="h-6 w-16" />
@@ -1061,6 +1077,9 @@ export default function DeliveryNoteDetailPage() {
                                 {item.void_reason}
                               </div>
                             )}
+                          </TableCell>
+                          <TableCell className="text-sm">
+                            {item.fulfilling_warehouse?.warehouse_code ?? t("noValue")}
                           </TableCell>
                           <TableCell>
                             <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium">
@@ -1228,7 +1247,11 @@ export default function DeliveryNoteDetailPage() {
                       <TableRow key={item.id}>
                         <TableCell>
                           {renderItemIdentity(item)}
-                          <div className="text-xs text-muted-foreground">{requestLabel(item)}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {[requestLabel(item), item.fulfilling_warehouse?.warehouse_code]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </div>
                           {item.receiving_overage_review_notes && (
                             <div className="mt-1 text-xs text-muted-foreground">
                               {item.receiving_overage_review_notes}
@@ -1535,7 +1558,11 @@ export default function DeliveryNoteDetailPage() {
                   >
                     <div className="flex-1">
                       {renderItemIdentity(item, false)}
-                      <div className="text-xs text-muted-foreground">{requestLabel(item)}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {[requestLabel(item), item.fulfilling_warehouse?.warehouse_code]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-xs text-muted-foreground">{t("qty")}</span>
@@ -1712,9 +1739,9 @@ export default function DeliveryNoteDetailPage() {
             <div className="space-y-4">
               <div className="space-y-2">
                 <PickAllocationScope
-                  warehouseId={dn.fulfilling_warehouse_id}
-                  value={queueLocationScopeId}
-                  onValueChange={setQueueLocationScopeId}
+                  warehouses={dn.fulfilling_warehouses}
+                  value={queueLocationScopes}
+                  onValueChange={setQueueLocationScopes}
                   disabled={createPickListMutation.isPending}
                 />
                 <Label className="text-sm font-medium">{t("assignPickers")}</Label>

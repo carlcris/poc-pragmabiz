@@ -6,10 +6,7 @@ import {
   DELIVERY_NOTE_RECEIVING_FORBIDDEN_ERROR,
   getDeliveryNoteReceiveError,
 } from "@/lib/delivery-notes/receive-errors";
-import {
-  getWarehouseBusinessUnitMap,
-  notifyBusinessUnits,
-} from "@/app/api/_lib/workflow-notifications";
+import { notifyBusinessUnits } from "@/app/api/_lib/workflow-notifications";
 import {
   fetchDeliveryNote,
   fetchDeliveryNoteHeader,
@@ -138,16 +135,11 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
     }
 
     try {
-      const warehouseBuMap = await getWarehouseBusinessUnitMap(auth.supabase, auth.companyId, [
-        header.fulfilling_warehouse_id,
-      ]);
-      const fulfillingBuId = warehouseBuMap.get(header.fulfilling_warehouse_id);
-
       await notifyBusinessUnits({
         supabase: auth.supabase,
         companyId: auth.companyId,
         actorUserId: auth.userId,
-        businessUnitIds: [fulfillingBuId],
+        businessUnitIds: [header.fulfilling_business_unit_id],
         title: "Delivery received",
         message: `Delivery note ${header.dn_no} has been received.`,
         type: "delivery_note_workflow",

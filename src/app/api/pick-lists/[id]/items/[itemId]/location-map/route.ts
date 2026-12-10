@@ -51,6 +51,7 @@ async function GETHandler(_request: NextRequest, context: RouteContext) {
           id,
           pick_list_id,
           suggested_pick_location_id,
+          delivery_note_item:delivery_note_items!pick_list_items_dn_item_id_fkey(fulfilling_warehouse_id),
           pick_list:pick_lists!pick_list_items_pick_list_id_fkey(
             id,
             business_unit_id,
@@ -76,28 +77,19 @@ async function GETHandler(_request: NextRequest, context: RouteContext) {
       return safeError("Pick list not found", "PICK_LIST_NOT_FOUND", 404);
     }
 
-    const [permission, { data: deliveryNote, error: dnError }] = await Promise.all([
-      ensurePickListActorAuthorized(
-        auth.supabase,
-        auth.companyId,
-        pickList.business_unit_id,
-        id,
-        auth.userId
-      ),
-      auth.supabase
-        .from("delivery_notes")
-        .select("id, fulfilling_warehouse_id")
-        .eq("company_id", auth.companyId)
-        .eq("id", pickList.dn_id)
-        .is("deleted_at", null)
-        .maybeSingle(),
-    ]);
+    const permission = await ensurePickListActorAuthorized(
+      auth.supabase,
+      auth.companyId,
+      pickList.business_unit_id,
+      id,
+      auth.userId
+    );
+    const deliveryNoteItem = Array.isArray(pickItem.delivery_note_item)
+      ? pickItem.delivery_note_item[0]
+      : pickItem.delivery_note_item;
+    const sourceWarehouseId = deliveryNoteItem?.fulfilling_warehouse_id;
     if (!permission.ok) {
       return safeError("You cannot access this pick list", "PICK_LIST_ACCESS_DENIED", 403);
-    }
-    if (dnError) {
-      console.error("Failed to load pick location delivery note", dnError);
-      return safeError("Failed to load pick location", "PICK_LOCATION_LOAD_FAILED", 500);
     }
     if (!pickItem.suggested_pick_location_id) {
       return safeError(
@@ -106,7 +98,7 @@ async function GETHandler(_request: NextRequest, context: RouteContext) {
         404
       );
     }
-    if (!deliveryNote?.fulfilling_warehouse_id) {
+    if (!sourceWarehouseId) {
       return safeError("No picking warehouse is assigned", "PICK_WAREHOUSE_NOT_ASSIGNED", 404);
     }
 
@@ -115,7 +107,7 @@ async function GETHandler(_request: NextRequest, context: RouteContext) {
       .from("warehouse_locations")
       .select("id, warehouse_id, code, name, path_ids")
       .eq("company_id", auth.companyId)
-      .eq("warehouse_id", deliveryNote.fulfilling_warehouse_id)
+      .eq("warehouse_id", sourceWarehouseId)
       .eq("id", pickItem.suggested_pick_location_id)
       .is("deleted_at", null)
       .maybeSingle();
@@ -150,7 +142,7 @@ async function GETHandler(_request: NextRequest, context: RouteContext) {
         .from("warehouse_floor_maps")
         .select("id")
         .eq("company_id", auth.companyId)
-        .eq("warehouse_id", deliveryNote.fulfilling_warehouse_id)
+        .eq("warehouse_id", sourceWarehouseId)
         .limit(1)
         .maybeSingle();
       if (configuredFloorError) {
@@ -172,7 +164,7 @@ async function GETHandler(_request: NextRequest, context: RouteContext) {
         warehouse:warehouses!warehouse_floor_maps_warehouse_id_fkey(id, warehouse_name, deleted_at)`
       )
       .eq("company_id", auth.companyId)
-      .eq("warehouse_id", deliveryNote.fulfilling_warehouse_id)
+      .eq("warehouse_id", sourceWarehouseId)
       .eq("id", rackMap.floor_map_id)
       .maybeSingle();
 

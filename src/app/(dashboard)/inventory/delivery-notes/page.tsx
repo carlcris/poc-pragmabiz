@@ -159,7 +159,11 @@ const resolveActivePickList = (deliveryNote: DeliveryNote): DeliveryNotePickList
 const getMutationErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback;
 
-const CREATE_DELIVERY_NOTE_ERROR_CODES = ["DELIVERY_NOTE_SELECTED_BATCH_INSUFFICIENT"] as const;
+const CREATE_DELIVERY_NOTE_ERROR_CODES = [
+  "DELIVERY_NOTE_SELECTED_BATCH_INSUFFICIENT",
+  "DELIVERY_NOTE_WHOLE_UNIT_REQUIRED",
+  "DELIVERY_NOTE_ALLOCATION_CHANGED",
+] as const;
 
 export default function DeliveryNotesPage() {
   const router = useRouter();
@@ -176,7 +180,9 @@ export default function DeliveryNotesPage() {
   const [actionDnId, setActionDnId] = useState<string>("");
   const [queuePickerSearch, setQueuePickerSearch] = useState("");
   const tAllocation = useTranslations("pickAllocationScope");
-  const [queueLocationScopeId, setQueueLocationScopeId] = useState("");
+  const [queueLocationScopes, setQueueLocationScopes] = useState<
+    NonNullable<CreatePickListPayload["locationScopes"]>
+  >([]);
   const [queueNotes, setQueueNotes] = useState("");
   const [selectedQueuePickerIds, setSelectedQueuePickerIds] = useState<Set<string>>(new Set());
   const [driverName, setDriverName] = useState("");
@@ -363,8 +369,12 @@ export default function DeliveryNotesPage() {
       const blob = await pdf(
         <DeliveryNotePDFDocument
           deliveryNote={fullDn}
-          sourceLabel={resolveWarehouseLabel(fullDn.fulfilling_warehouse)}
-          sourceAddress={formatWarehouseAddress(fullDn.fulfilling_warehouse)}
+          sourceWarehouses={fullDn.fulfilling_warehouses.map((warehouse) => ({
+            id: warehouse.id,
+            label: resolveWarehouseLabel(warehouse),
+            address: formatWarehouseAddress(warehouse),
+          }))}
+          sourceWarehouseLabel={t("sourceWarehouse")}
           destinationLabel={
             fullDn.requesting_warehouse_id
               ? resolveWarehouseLabel(fullDn.requesting_warehouse)
@@ -518,7 +528,7 @@ export default function DeliveryNotesPage() {
     setActionType("");
     setQueuePickerSearch("");
     setQueueNotes("");
-    setQueueLocationScopeId("");
+    setQueueLocationScopes([]);
     setSelectedQueuePickerIds(new Set());
     setDriverName("");
     setHelperName("");
@@ -655,9 +665,19 @@ export default function DeliveryNotesPage() {
       );
       return;
     }
+    if (
+      lines.some(
+        (line) =>
+          availabilityBySrItemId[line.srItemId].qtyPerUnit > 1 &&
+          !Number.isInteger(line.allocatedQty)
+      )
+    ) {
+      setCreateValidationError(t("wholePackageAllocation"));
+      return;
+    }
 
     try {
-      const response = await createMutation.mutateAsync({
+      await createMutation.mutateAsync({
         fulfillmentMode: createFulfillmentMode,
         notes: notes.trim() || undefined,
         items: lines.map((line) => ({
@@ -666,16 +686,19 @@ export default function DeliveryNotesPage() {
         })),
       });
 
-      toast.success(t("createSuccessCount", { count: response.data.length }));
+      toast.success(t("createSuccess"));
       setCreateOpen(false);
       resetCreateState();
     } catch (error) {
       const errorCode = getApiErrorCode(error, CREATE_DELIVERY_NOTE_ERROR_CODES);
+      const messageByCode: Record<(typeof CREATE_DELIVERY_NOTE_ERROR_CODES)[number], string> = {
+        DELIVERY_NOTE_SELECTED_BATCH_INSUFFICIENT: t("selectedBatchInsufficient"),
+        DELIVERY_NOTE_WHOLE_UNIT_REQUIRED: t("wholePackageAllocation"),
+        DELIVERY_NOTE_ALLOCATION_CHANGED: t("allocationChanged"),
+      };
       const message =
         getTransactionEntryErrorMessage(error, tEntryErrors) ??
-        (errorCode === "DELIVERY_NOTE_SELECTED_BATCH_INSUFFICIENT"
-          ? t("selectedBatchInsufficient")
-          : getMutationErrorMessage(error, t("createError")));
+        (errorCode ? messageByCode[errorCode] : getMutationErrorMessage(error, t("createError")));
       toast.error(message);
       setCreateValidationError(message);
     }
@@ -726,7 +749,7 @@ export default function DeliveryNotesPage() {
         dnId: actionDn.id,
         pickerUserIds,
         notes: queueNotes.trim() || undefined,
-        locationScopeId: queueLocationScopeId || undefined,
+        locationScopes: queueLocationScopes,
       });
       if (!created) {
         return;
@@ -957,6 +980,13 @@ export default function DeliveryNotesPage() {
                           {getStatusIcon(dn.status)}
                           <span className="hover:underline">{dn.dn_no}</span>
                         </div>
+                        {dn.fulfilling_warehouses.length > 0 && (
+                          <div className="mt-1 text-xs font-normal text-muted-foreground">
+                            {dn.fulfilling_warehouses
+                              .map((warehouse) => warehouse.warehouse_code)
+                              .join(", ")}
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell className="text-sm">
                         {counterparty && (
@@ -1266,7 +1296,7 @@ export default function DeliveryNotesPage() {
                               type="number"
                               min="0"
                               max={maxAllowedQty}
-                              step="0.01"
+                              step={availability && availability.qtyPerUnit > 1 ? "1" : "0.01"}
                               value={line.allocatedQty}
                               disabled={
                                 isInventoryAvailabilityBlocked ||
@@ -1354,7 +1384,9 @@ export default function DeliveryNotesPage() {
                 <div>
                   <div className="text-xs text-muted-foreground">{t("source")}</div>
                   <div className="font-medium">
-                    {resolveWarehouseLabel(actionDn.fulfilling_warehouse)}
+                    {actionDn.fulfilling_warehouses.length > 0
+                      ? actionDn.fulfilling_warehouses.map(resolveWarehouseLabel).join(", ")
+                      : t("unknownWarehouse")}
                   </div>
                 </div>
                 <div>
@@ -1368,12 +1400,13 @@ export default function DeliveryNotesPage() {
                 </div>
               </div>
 
-              <div className="overflow-hidden rounded-lg border">
+              <div className="overflow-x-auto rounded-lg border">
                 <Table>
                   <TableHeader>
                     <TableRow className="bg-muted/50">
                       <TableHead>{t("request")}</TableHead>
                       <TableHead>{t("item")}</TableHead>
+                      <TableHead>{t("sourceWarehouse")}</TableHead>
                       <TableHead>{t("unit")}</TableHead>
                       <TableHead className="text-right">{t("allocated")}</TableHead>
                       <TableHead className="text-right">{t("picked")}</TableHead>
@@ -1386,6 +1419,9 @@ export default function DeliveryNotesPage() {
                         <TableCell className="text-sm">{actionRequestLabel(item)}</TableCell>
                         <TableCell className="text-sm font-medium">
                           {actionItemLabel(item)}
+                        </TableCell>
+                        <TableCell className="text-sm">
+                          {item.fulfilling_warehouse?.warehouse_code ?? t("noValue")}
                         </TableCell>
                         <TableCell className="text-sm">{actionUomLabel(item)}</TableCell>
                         <TableCell className="text-right font-medium">
@@ -1407,9 +1443,9 @@ export default function DeliveryNotesPage() {
                 <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
                   <div className="space-y-2">
                     <PickAllocationScope
-                      warehouseId={actionDn.fulfilling_warehouse_id}
-                      value={queueLocationScopeId}
-                      onValueChange={setQueueLocationScopeId}
+                      warehouses={actionDn.fulfilling_warehouses}
+                      value={queueLocationScopes}
+                      onValueChange={setQueueLocationScopes}
                       disabled={createPickListMutation.isPending}
                     />
                     <Label className="text-sm font-medium">{t("assignPickers")}</Label>

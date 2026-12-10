@@ -113,14 +113,21 @@ it.each([
   const active = getWarehouseOperationsOverviewQueryKey("bu", 14, "Asia/Manila", "user");
   const inactive = getWarehouseOperationsOverviewQueryKey("bu", 30, "Asia/Manila", "user");
   const unrelated = ["unrelated-report"];
-  for (const key of [active, inactive, unrelated]) client.setQueryData(key, "before");
+  const unrelatedUnit = getWarehouseOperationsOverviewQueryKey(
+    "other-bu",
+    14,
+    "Asia/Manila",
+    "user"
+  );
+  for (const key of [active, inactive, unrelated, unrelatedUnit])
+    client.setQueryData(key, "before");
   const fetch = vi.fn(async () => "after");
   const observer = new QueryObserver(client, { queryKey: active, queryFn: fetch });
   const stop = observer.subscribe(() => {});
 
   useHook();
   await state.onSuccess!(
-    {},
+    useHook === useCreatePickList ? { business_unit_id: "bu", pick_list_items: [] } : {},
     { id: "receipt", itemId: "item", sourceLocationId: "a", destinationLocationId: "b" }
   );
 
@@ -128,6 +135,9 @@ it.each([
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(client.getQueryState(inactive)?.isInvalidated).toBe(true);
   expect(client.getQueryState(unrelated)?.isInvalidated).toBe(false);
+  if (useHook === useCreatePickList) {
+    expect(client.getQueryState(unrelatedUnit)?.isInvalidated).toBe(false);
+  }
   stop();
   client.clear();
 });

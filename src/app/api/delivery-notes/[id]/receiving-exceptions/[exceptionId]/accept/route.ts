@@ -1,7 +1,9 @@
 import { knownTransactionEntryErrorResponse } from "@/lib/server/transaction-entry-errors";
 import { withActivityLogging } from "@/lib/activity-logging/route-activity-logger";
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireDeliveryNoteReceivingAccess } from "@/lib/delivery-notes/permissions";
+import { getReceivingScanTranslator } from "../../../../receiving-scan-item";
 import {
   DELIVERY_NOTE_RECEIVING_FORBIDDEN_ERROR,
   getDeliveryNoteReceiveError,
@@ -17,9 +19,11 @@ type RouteContext = {
   params: Promise<{ id: string; exceptionId: string }>;
 };
 
-type ReviewReceivingExceptionBody = {
-  notes?: string | null;
-};
+const reviewReceivingExceptionSchema = z
+  .object({
+    notes: z.string().trim().max(4000).nullish(),
+  })
+  .strict();
 
 const userSafeReviewMessage = (message: string | undefined) => {
   const allowedMessages = new Set([
@@ -31,12 +35,13 @@ const userSafeReviewMessage = (message: string | undefined) => {
     "Delivery note receiving warehouse is missing",
   ]);
 
-  return message && allowedMessages.has(message) ? message : "Failed to accept receiving exception";
+  return message && allowedMessages.has(message) ? message : null;
 };
 
 // POST /api/delivery-notes/[id]/receiving-exceptions/[exceptionId]/accept
 async function POSTHandler(request: NextRequest, context: RouteContext) {
   try {
+    const t = getReceivingScanTranslator(request);
     const unauthorized = await requireDeliveryNoteReceivingAccess("edit");
     if (unauthorized?.status === 403) {
       return NextResponse.json(DELIVERY_NOTE_RECEIVING_FORBIDDEN_ERROR, { status: 403 });
@@ -47,7 +52,14 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
     if (auth instanceof NextResponse) return auth;
 
     const { id, exceptionId } = await context.params;
-    const body = (await request.json().catch(() => ({}))) as ReviewReceivingExceptionBody;
+    const parsed = reviewReceivingExceptionSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      return NextResponse.json(
+        { code: "DELIVERY_NOTE_RECEIVING_INVALID_REVIEW", error: t("invalidReceivingReview") },
+        { status: 400 }
+      );
+    }
+    const body = parsed.data;
 
     const header = await fetchDeliveryNoteHeader(auth.supabase, auth.companyId, id);
     if (!header) {
@@ -85,6 +97,12 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
 
     if (error) {
       console.error("Error accepting delivery note receiving exception:", error);
+      if (error.message === "DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS") {
+        return NextResponse.json(
+          { code: "DELIVERY_NOTE_RECEIVING_LINE_AMBIGUOUS", error: t("sourceBatchAmbiguous") },
+          { status: 409 }
+        );
+      }
       const knownError = getDeliveryNoteReceiveError(error);
       if (knownError) {
         return NextResponse.json(
@@ -92,9 +110,10 @@ async function POSTHandler(request: NextRequest, context: RouteContext) {
           { status: knownError.status }
         );
       }
+      const reviewMessage = userSafeReviewMessage(error.message);
       return NextResponse.json(
-        { error: userSafeReviewMessage(error.message) },
-        { status: error.code === "P0001" ? 400 : 500 }
+        { error: reviewMessage ?? "Failed to accept receiving exception" },
+        { status: reviewMessage ? 400 : 500 }
       );
     }
 

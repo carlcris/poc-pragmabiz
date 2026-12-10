@@ -78,6 +78,8 @@ export type ReceivingLine = {
   id: string;
   itemId: string;
   itemUnitOptionId: string | null;
+  requestCode: string | null;
+  sourceWarehouseCode: string | null;
   name: string;
   code: string;
   barcode: string | null;
@@ -118,6 +120,7 @@ export type ReceivingWarehouseOption = {
 };
 
 export type RecordDeliveryNoteReceivingScanPayload = {
+  deliveryNoteItemId?: string;
   qrCode: string;
   boxId: string;
   itemId?: string | null;

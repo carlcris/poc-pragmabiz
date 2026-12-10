@@ -17,6 +17,22 @@ The goal is to support:
 - Deterministic SR status computation
 - Full auditability and traceability
 
+### Combined source warehouses
+
+One allocation operation for a requesting/fulfilling business-unit pair produces one DN, even when
+the selected requests draw stock from several warehouses in the fulfilling unit. Each DN allocation
+line records its source warehouse. One request line may therefore have several warehouse-specific
+allocation lines within the same DN.
+
+The DN uses one combined pick list and one dispatch/receiving lifecycle. Picking locations are
+optional per source warehouse. Stock posting follows the actual picked sources, while receiving
+reconciles scans to the dispatched allocation lines and original batch identities. Multiple lines
+for the same item and unit must be distinguished by their dispatched batch and remaining quantity;
+ambiguous scans require an explicit allocation-line choice.
+
+Existing documents are retained individually with their original numbers, links, states and stock
+history. Consolidated creation does not merge or renumber historical DNs.
+
 ---
 
 ## 2. Scope

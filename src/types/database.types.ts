@@ -1327,7 +1327,7 @@ export type Database = {
           driver_name: string | null;
           driver_signature: string | null;
           fulfilling_business_unit_id: string;
-          fulfilling_warehouse_id: string;
+          fulfilling_warehouse_id: string | null;
           fulfillment_mode: string;
           helper_name: string | null;
           id: string;
@@ -1367,7 +1367,7 @@ export type Database = {
           driver_name?: string | null;
           driver_signature?: string | null;
           fulfilling_business_unit_id: string;
-          fulfilling_warehouse_id: string;
+          fulfilling_warehouse_id?: string | null;
           fulfillment_mode?: string;
           helper_name?: string | null;
           id?: string;
@@ -1407,7 +1407,7 @@ export type Database = {
           driver_name?: string | null;
           driver_signature?: string | null;
           fulfilling_business_unit_id?: string;
-          fulfilling_warehouse_id?: string;
+          fulfilling_warehouse_id?: string | null;
           fulfillment_mode?: string;
           helper_name?: string | null;
           id?: string;
@@ -11921,6 +11921,19 @@ export type Database = {
         };
         Returns: undefined;
       };
+      allocate_delivery_note_request_lines: {
+        Args: {
+          p_business_unit_id: string;
+          p_company_id: string;
+          p_driver_name: string;
+          p_existing_dn_id?: string;
+          p_fulfillment_mode: string;
+          p_lines: Json;
+          p_notes: string;
+          p_user_id: string;
+        };
+        Returns: Json;
+      };
       allocate_sales_order_item_quotation_fulfillment: {
         Args: { p_order_quantity: number; p_quotation_item_id: string };
         Returns: number;
@@ -12247,7 +12260,7 @@ export type Database = {
           p_company_id: string;
           p_current_business_unit_id?: string;
           p_dn_id: string;
-          p_location_scope_id?: string;
+          p_location_scopes?: Json;
           p_notes?: string;
           p_picker_user_ids: string[];
           p_user_id: string;
@@ -13741,6 +13754,7 @@ export type Database = {
           p_box_id: string;
           p_business_unit_id: string;
           p_company_id: string;
+          p_delivery_note_item_id?: string;
           p_dn_id: string;
           p_item_id: string;
           p_item_unit_option_id?: string;

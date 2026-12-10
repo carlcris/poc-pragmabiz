@@ -482,8 +482,12 @@ export default function PickListsPage() {
                         const shortQty = Math.max(0, allocated - picked);
                         const suggestedLocation = firstRelated(item.suggested_pick_location);
                         const suggestedWarehouse = firstRelated(suggestedLocation?.warehouse);
+                        const lineWarehouse = firstRelated(
+                          item.delivery_note_items
+                        )?.fulfilling_warehouse;
                         const hasSuggestedSource = Boolean(
                           suggestedLocation ||
+                          lineWarehouse ||
                           item.suggested_pick_batch_code ||
                           item.suggested_batch_location_sku
                         );
@@ -500,7 +504,9 @@ export default function PickListsPage() {
                                     <span className="text-muted-foreground">
                                       {t("warehouse")}:{" "}
                                     </span>
-                                    {suggestedWarehouse?.warehouse_code || t("noValue")}
+                                    {suggestedWarehouse?.warehouse_code ||
+                                      lineWarehouse?.warehouse_code ||
+                                      t("noValue")}
                                   </div>
                                   <div>
                                     <span className="text-muted-foreground">
